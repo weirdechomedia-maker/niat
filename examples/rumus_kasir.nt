@@ -1,0 +1,11 @@
+tugas hitung_pajak(subtotal)
+    kembali subtotal * 0.11
+selesai
+
+tugas hitung_diskon(subtotal, persen)
+    kembali subtotal * persen
+selesai
+
+tugas hitung_total(subtotal, pajak, diskon)
+    kembali subtotal + pajak - diskon
+selesai

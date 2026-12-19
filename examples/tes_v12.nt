@@ -1,0 +1,9 @@
+tampil "=== NIAT v1.2 STANDARD LIBRARY ==="
+
+teks = "   halo dunia niat   "
+tampil "Trim : [" + rapikan(teks) + "]"
+tampil "Upper: " + besar(rapikan(teks))
+tampil "Ganti: " + ganti(rapikan(teks), "dunia", "Indonesia")
+
+tampil "--- Output perintah shell (jalankan / exec) ---"
+exec "echo 'Shell OK dari Niat v1.2!' && uname -sm"

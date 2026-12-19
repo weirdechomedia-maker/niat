@@ -1,0 +1,10 @@
+tampil "=== NIAT LANGUAGE v1.0 ==="
+
+coba
+    isi = baca "file_tidak_ada.txt"
+    tampil "Baris ini tidak akan dijalankan"
+tangkap
+    tampil "[OK] Error tertangkap rapi: file tidak ditemukan, program tetap jalan!"
+selesai
+
+tampil "Program selesai tanpa crash!"

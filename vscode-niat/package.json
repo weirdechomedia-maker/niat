@@ -1,0 +1,22 @@
+{
+  "name": "niat-lang",
+  "displayName": "Niat Language (.nt)",
+  "description": "Syntax highlighting untuk bahasa pemrograman bilingual Niat (.nt)",
+  "version": "1.2.0",
+  "publisher": "niat-community",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{
+      "id": "niat",
+      "aliases": ["Niat", "niat"],
+      "extensions": [".nt"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "niat",
+      "scopeName": "source.niat",
+      "path": "./syntaxes/niat.tmLanguage.json"
+    }]
+  }
+}

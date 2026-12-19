@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.c
+*.vsix
+tes_v*
+kasir_dinamis
+bench
+niat_info
+!*.nt

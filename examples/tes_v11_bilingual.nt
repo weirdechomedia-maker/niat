@@ -1,0 +1,19 @@
+print "=== NIAT v1.1 BILINGUAL (ID + EN) ==="
+
+counter = 0
+while counter < 5
+    counter = counter + 1
+    if counter == 2
+        tampil "(skip 2 pakai ID)"
+        continue
+    end
+    print "Counter: {counter}"
+selesai
+
+try
+    data = read "tidak_ada.txt"
+catch
+    print "[OK] Error caught cleanly without crash!"
+end
+
+tampil "The end — campuran ID & EN sukses!"

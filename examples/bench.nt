@@ -1,0 +1,8 @@
+tampil "=== BENCHMARK NIAT v1.1 (10 Juta Iterasi) ==="
+total = 0.0
+i = 1
+selama i <= 10000000
+    total = total + (i * 3) - (i / 2.0)
+    i = i + 1
+selesai
+tampil "Hasil: {total}"

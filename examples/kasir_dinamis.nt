@@ -1,0 +1,33 @@
+impor "rumus_kasir.nt"
+
+tampil "=== KASIR DINAMIS (NIAT v0.8) ==="
+nama = tanya "Nama pembeli: "
+
+keranjang = []
+selama 1 == 1
+    harga = tanya "Harga barang (0 untuk selesai): "
+    jika harga == "0"
+        berhenti
+    selesai
+    tambah harga ke keranjang
+selesai
+
+jumlah_item = panjang(keranjang)
+subtotal = jumlah dari keranjang
+pajak = hitung_pajak(subtotal)
+diskon = hitung_diskon(subtotal, 0.10)
+total_akhir = hitung_total(subtotal, pajak, diskon)
+
+tampil ""
+tampil "--- Rincian Belanja ---"
+untuk setiap item di keranjang
+    tampil "- Rp " + item
+selesai
+tampil "-----------------------"
+tampil "Jumlah item : {jumlah_item}"
+tampil "Subtotal    : Rp {subtotal}"
+tampil "Pajak (11%) : Rp {pajak}"
+tampil "Diskon (10%): Rp {diskon}"
+tampil "TOTAL BAYAR : Rp {total_akhir}"
+
+simpan "struk_dinamis.txt" "Kasir Dinamis | Pembeli: {nama} | Item: {jumlah_item} | Total: Rp {total_akhir}"

@@ -1,0 +1,17 @@
+tampil "========================================="
+tampil "   NIAT SYSTEM INFO CLI (v1.2)"
+tampil "========================================="
+
+tampil "--- Kernel & Arsitektur ---"
+exec "uname -srm"
+
+tampil "--- Waktu Aktif (Uptime) ---"
+exec "uptime -p 2>/dev/null || uptime"
+
+tampil "--- Pemakaian Memori (RAM) ---"
+exec "free -h | head -n 2"
+
+tampil "--- Ruang Penyimpanan (Disk) ---"
+exec "df -h / | tail -n 1"
+
+tampil "========================================="
