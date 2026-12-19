@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Niat Playground — Bahasa Pemrograman Bilingual (ID/EN)</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --bg-deep: #090c10;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #2ea043;
+    --accent-hover: #3fb950;
+    --blue: #58a6ff;
+    --warn: #d29922;
+    --err: #f85149;
+    --purple: #d2a8ff;
+    --tok-comment: #6e7681;
+    --tok-string: #a5d6ff;
+    --tok-keyword: #ff7b72;
+    --tok-builtin: #d2a8ff;
+    --tok-number: #79c0ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    background: var(--bg-deep);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #238636, #1f6feb);
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 13px;
+    color: #fff;
+  }
+  .title-wrap h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .title-wrap p {
+    margin: 1px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--blue);
+    background: rgba(88, 166, 255, 0.1);
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+  .header-links {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .header-links a {
+    font-size: 12px;
+    color: var(--muted);
+    text-decoration: none;
+    border: 1px solid var(--border);
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: var(--panel);
+  }
+  .header-links a:hover { color: var(--text); border-color: var(--blue); }
+  main {
+    flex: 1;
+    width: 100%;
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+  }
+  select, input[type="text"], button {
+    font-family: inherit;
+    font-size: 13px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    padding: 7px 11px;
+  }
+  select { cursor: pointer; min-width: 165px; }
+  button {
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { border-color: #8b949e; }
+  .btn-run {
+    background: var(--accent);
+    border-color: rgba(240, 246, 252, 0.12);
+    color: #fff;
+    padding: 7px 14px;
+  }
+  .btn-run:hover { background: var(--accent-hover); border-color: transparent; }
+  .args-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex: 1 1 200px;
+    min-width: 180px;
+    max-width: 340px;
+  }
+  .args-wrap label {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .args-wrap input {
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  @media (min-width: 860px) {
+    .grid { grid-template-columns: 1.25fr 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .card-head {
+    padding: 8px 12px;
+    background: rgba(9, 12, 16, 0.7);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .card-head strong { color: var(--text); font-family: var(--mono); font-size: 12px; }
+  .head-actions { display: flex; align-items: center; gap: 6px; }
+  .btn-mini { font-size: 11px; padding: 3px 8px; }
+  .editor-wrap {
+    position: relative;
+    height: 330px;
+    background: var(--bg-deep);
+    overflow: hidden;
+  }
+  @media (min-width: 860px) {
+    .editor-wrap, .console-out { height: 420px; }
+  }
+  .editor-wrap pre, .editor-wrap textarea {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 14px;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.55;
+    tab-size: 4;
+    white-space: pre;
+    overflow: auto;
+    border: 0;
+    outline: none;
+    letter-spacing: 0;
+  }
+  .editor-wrap pre {
+    pointer-events: none;
+    color: var(--text);
+  }
+  .editor-wrap textarea {
+    background: transparent;
+    color: transparent;
+    caret-color: #fff;
+    resize: none;
+    -webkit-text-fill-color: transparent;
+  }
+  .tok-comment { color: var(--tok-comment); font-style: italic; }
+  .tok-string { color: var(--tok-string); }
+  .tok-keyword { color: var(--tok-keyword); font-weight: 600; }
+  .tok-builtin { color: var(--tok-builtin); }
+  .tok-number { color: var(--tok-number); }
+  .console-out {
+    height: 240px;
+    overflow: auto;
+    background: var(--bg-deep);
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .line-out { color: var(--text); }
+  .line-info { color: var(--blue); }
+  .line-warn { color: var(--warn); }
+  .line-err { color: var(--err); }
+  .status-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .status-ok { color: #3fb950; border-color: rgba(63, 185, 80, 0.4); }
+  .status-warn { color: var(--warn); border-color: rgba(210, 153, 34, 0.4); }
+  .status-err { color: var(--err); border-color: rgba(248, 81, 73, 0.4); }
+  .note {
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    line-height: 1.55;
+  }
+  .note code {
+    font-family: var(--mono);
+    color: var(--tok-string);
+    background: var(--bg-deep);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 11.5px;
+  }
+  footer {
+    text-align: center;
+    padding: 12px 16px 20px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  footer a { color: var(--blue); text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">.nt</div>
+    <div class="title-wrap">
+      <h1>Niat Playground <span class="badge">v1.2.0</span></h1>
+      <p>Bahasa pemrograman ringan bilingual (ID/EN) langsung di browser</p>
+    </div>
+  </div>
+  <div class="header-links">
+    <a href="https://github.com/weirdechomedia-maker/niat" target="_blank" rel="noopener">GitHub Repo</a>
+    <a href="https://github.com/weirdechomedia-maker/niat/releases/tag/v1.2.0" target="_blank" rel="noopener">Release v1.2.0</a>
+  </div>
+</header>
+
+<main>
+  <div class="toolbar">
+    <button class="btn-run" id="runBtn">&#9654; Jalankan</button>
+    <select id="exampleSelect" aria-label="Pilih contoh"></select>
+    <button id="copyBtn">Salin</button>
+    <button id="dlBtn">Unduh .nt</button>
+    <div class="args-wrap">
+      <label for="cliArgs">CLI Args:</label>
+      <input id="cliArgs" type="text" placeholder='mis: budi "halo dunia"'>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <div class="card-head">
+        <strong id="fileLabel">tes_v12.nt</strong>
+        <span>Ctrl+Enter untuk jalankan</span>
+      </div>
+      <div class="editor-wrap">
+        <pre id="highlight" aria-hidden="true"></pre>
+        <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <strong>Output Console</strong>
+        <div class="head-actions">
+          <span class="status-pill" id="statusPill">siap</span>
+          <button class="btn-mini" id="clearBtn">Bersihkan</button>
+        </div>
+      </div>
+      <div class="console-out" id="consoleOut"></div>
+    </section>
+  </div>
+
+  <div class="note">
+    <strong>Mode Browser (JS Interpreter v1.2):</strong> mendukung sintaks bilingual ID/EN, <code>rapikan</code>/<code>trim</code>, <code>besar</code>/<code>upper</code>, <code>kecil</code>/<code>lower</code>, <code>ganti</code>/<code>replace</code>, <code>tanya</code>/<code>input</code> (dialog prompt), <code>simpan</code>/<code>baca</code> (virtual FS sementara), dan loop dengan batas pengaman tab. Perintah shell <code>jalankan</code>/<code>exec</code> ditandai khusus karena hanya berjalan di Linux/Termux — untuk kecepatan penuh (~66 KB native binary), jalankan <code>niat build file.nt</code> secara lokal.
+  </div>
+</main>
+
+<footer>
+  Dibuat untuk <a href="https://github.com/weirdechomedia-maker/niat" target="_blank" rel="noopener">weirdechomedia-maker/niat</a> &middot; MIT License
+</footer>
+
+<script>
+const EXAMPLES = [{"name": "tes_v12.nt", "code": "tampil \"=== NIAT v1.2 STANDARD LIBRARY ===\"\n\nteks = \"   halo dunia niat   \"\ntampil \"Trim : [\" + rapikan(teks) + \"]\"\ntampil \"Upper: \" + besar(rapikan(teks))\ntampil \"Ganti: \" + ganti(rapikan(teks), \"dunia\", \"Indonesia\")\n\ntampil \"--- Output perintah shell (jalankan / exec) ---\"\nexec \"echo 'Shell OK dari Niat v1.2!' && uname -sm\"\n"}, {"name": "niat_info.nt", "code": "tampil \"=========================================\"\ntampil \"   NIAT SYSTEM INFO CLI (v1.2)\"\ntampil \"=========================================\"\n\ntampil \"--- Kernel & Arsitektur ---\"\nexec \"uname -srm\"\n\ntampil \"--- Waktu Aktif (Uptime) ---\"\nexec \"uptime -p 2>/dev/null || uptime\"\n\ntampil \"--- Pemakaian Memori (RAM) ---\"\nexec \"free -h | head -n 2\"\n\ntampil \"--- Ruang Penyimpanan (Disk) ---\"\nexec \"df -h / | tail -n 1\"\n\ntampil \"=========================================\"\n"}, {"name": "tes_v11_bilingual.nt", "code": "print \"=== NIAT v1.1 BILINGUAL (ID + EN) ===\"\n\ncounter = 0\nwhile counter < 5\n    counter = counter + 1\n    if counter == 2\n        tampil \"(skip 2 pakai ID)\"\n        continue\n    end\n    print \"Counter: {counter}\"\nselesai\n\ntry\n    data = read \"tidak_ada.txt\"\ncatch\n    print \"[OK] Error caught cleanly without crash!\"\nend\n\ntampil \"The end — campuran ID & EN sukses!\"\n"}, {"name": "kasir_dinamis.nt", "code": "impor \"rumus_kasir.nt\"\n\ntampil \"=== KASIR DINAMIS (NIAT v0.8) ===\"\nnama = tanya \"Nama pembeli: \"\n\nkeranjang = []\nselama 1 == 1\n    harga = tanya \"Harga barang (0 untuk selesai): \"\n    jika harga == \"0\"\n        berhenti\n    selesai\n    tambah harga ke keranjang\nselesai\n\njumlah_item = panjang(keranjang)\nsubtotal = jumlah dari keranjang\npajak = hitung_pajak(subtotal)\ndiskon = hitung_diskon(subtotal, 0.10)\ntotal_akhir = hitung_total(subtotal, pajak, diskon)\n\ntampil \"\"\ntampil \"--- Rincian Belanja ---\"\nuntuk setiap item di keranjang\n    tampil \"- Rp \" + item\nselesai\ntampil \"-----------------------\"\ntampil \"Jumlah item : {jumlah_item}\"\ntampil \"Subtotal    : Rp {subtotal}\"\ntampil \"Pajak (11%) : Rp {pajak}\"\ntampil \"Diskon (10%): Rp {diskon}\"\ntampil \"TOTAL BAYAR : Rp {total_akhir}\"\n\nsimpan \"struk_dinamis.txt\" \"Kasir Dinamis | Pembeli: {nama} | Item: {jumlah_item} | Total: Rp {total_akhir}\"\n"}, {"name": "rumus_kasir.nt", "code": "tugas hitung_pajak(subtotal)\n    kembali subtotal * 0.11\nselesai\n\ntugas hitung_diskon(subtotal, persen)\n    kembali subtotal * persen\nselesai\n\ntugas hitung_total(subtotal, pajak, diskon)\n    kembali subtotal + pajak - diskon\nselesai\n"}, {"name": "tes_v10.nt", "code": "tampil \"=== NIAT LANGUAGE v1.0 ===\"\n\ncoba\n    isi = baca \"file_tidak_ada.txt\"\n    tampil \"Baris ini tidak akan dijalankan\"\ntangkap\n    tampil \"[OK] Error tertangkap rapi: file tidak ditemukan, program tetap jalan!\"\nselesai\n\ntampil \"Program selesai tanpa crash!\"\n"}, {"name": "bench.nt", "code": "tampil \"=== BENCHMARK NIAT v1.1 (10 Juta Iterasi) ===\"\ntotal = 0.0\ni = 1\nselama i <= 10000000\n    total = total + (i * 3) - (i / 2.0)\n    i = i + 1\nselesai\ntampil \"Hasil: {total}\"\n"}];
+
+const codeEl = document.getElementById("code");
+const hlEl = document.getElementById("highlight");
+const consoleEl = document.getElementById("consoleOut");
+const statusEl = document.getElementById("statusPill");
+const exampleEl = document.getElementById("exampleSelect");
+const fileLabelEl = document.getElementById("fileLabel");
+const cliArgsEl = document.getElementById("cliArgs");
+
+function escHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+const HL_RE = /(#[^\n]*)|("(?:\\.|[^"\\])*")|(\b(?:jika|lain|selesai|selama|ulangi|kali|untuk\s+setiap|di|berhenti|lanjut|tugas|kembali|coba|tangkap|impor|if|else|end|while|repeat|times|for\s+each|in|break|continue|def|func|return|try|except|catch|import)\b)|(\b(?:tampil|tanya|baca|simpan|tambah|ke|panjang|jumlah\s+dari|jumlah_arg|argumen|jalankan|rapikan|besar|kecil|ganti|print|input|read|save|append|push|to|len|sum\s+of|argc|arg|exec|trim|upper|lower|replace)\b)|(\b\d+(?:\.\d+)?\b)/g;
+
+function renderHighlight() {
+  const src = codeEl.value;
+  let out = "";
+  let last = 0;
+  HL_RE.lastIndex = 0;
+  let m;
+  while ((m = HL_RE.exec(src)) !== null) {
+    out += escHtml(src.slice(last, m.index));
+    if (m[1]) out += '<span class="tok-comment">' + escHtml(m[1]) + '</span>';
+    else if (m[2]) out += '<span class="tok-string">' + escHtml(m[2]) + '</span>';
+    else if (m[3]) out += '<span class="tok-keyword">' + escHtml(m[3]) + '</span>';
+    else if (m[4]) out += '<span class="tok-builtin">' + escHtml(m[4]) + '</span>';
+    else if (m[5]) out += '<span class="tok-number">' + escHtml(m[5]) + '</span>';
+    last = m.index + m[0].length;
+  }
+  out += escHtml(src.slice(last));
+  if (src.endsWith("\n")) out += " ";
+  hlEl.innerHTML = out;
+}
+
+function syncScroll() {
+  hlEl.scrollTop = codeEl.scrollTop;
+  hlEl.scrollLeft = codeEl.scrollLeft;
+}
+
+codeEl.addEventListener("input", renderHighlight);
+codeEl.addEventListener("scroll", syncScroll);
+codeEl.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    runCurrent();
+    return;
+  }
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const s = codeEl.selectionStart;
+    const end = codeEl.selectionEnd;
+    codeEl.value = codeEl.value.slice(0, s) + "    " + codeEl.value.slice(end);
+    codeEl.selectionStart = codeEl.selectionEnd = s + 4;
+    renderHighlight();
+  }
+});
+
+EXAMPLES.forEach((ex, i) => {
+  const opt = document.createElement("option");
+  opt.value = String(i);
+  opt.textContent = ex.name;
+  exampleEl.appendChild(opt);
+});
+
+function loadExample(idx) {
+  const ex = EXAMPLES[idx] || EXAMPLES[0];
+  codeEl.value = ex.code;
+  fileLabelEl.textContent = ex.name;
+  renderHighlight();
+  syncScroll();
+  setStatus("siap", "");
+}
+
+exampleEl.addEventListener("change", () => loadExample(Number(exampleEl.value)));
+
+function setStatus(text, kind) {
+  statusEl.textContent = text;
+  statusEl.className = "status-pill" + (kind ? " status-" + kind : "");
+}
+
+function appendLine(text, cls) {
+  const div = document.createElement("div");
+  div.className = cls || "line-out";
+  div.textContent = text;
+  consoleEl.appendChild(div);
+  consoleEl.scrollTop = consoleEl.scrollHeight;
+}
+
+function clearConsole() {
+  consoleEl.innerHTML = "";
+}
+
+document.getElementById("clearBtn").addEventListener("click", () => {
+  clearConsole();
+  setStatus("siap", "");
+});
+
+document.getElementById("copyBtn").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(codeEl.value);
+    setStatus("disalin", "ok");
+  } catch {
+    codeEl.select();
+    document.execCommand("copy");
+    setStatus("disalin", "ok");
+  }
+});
+
+document.getElementById("dlBtn").addEventListener("click", () => {
+  const blob = new Blob([codeEl.value], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = fileLabelEl.textContent || "program.nt";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+/* ---------------- Niat v1.2 JS Interpreter ---------------- */
+
+class BreakSignal {}
+class ContinueSignal {}
+class ReturnSignal { constructor(v) { this.value = v; } }
+
+function splitCodeAndStrings(line) {
+  const parts = [];
+  let buf = "";
+  let i = 0;
+  let inStr = false;
+  while (i < line.length) {
+    const ch = line[i];
+    if (inStr) {
+      buf += ch;
+      if (ch === "\\" && i + 1 < line.length) {
+        buf += line[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        parts.push({ type: "str", val: buf });
+        buf = "";
+        inStr = false;
+      }
+      i++;
+    } else {
+      if (ch === "#") break;
+      if (ch === '"') {
+        if (buf) parts.push({ type: "code", val: buf });
+        buf = '"';
+        inStr = true;
+        i++;
+        continue;
+      }
+      buf += ch;
+      i++;
+    }
+  }
+  if (buf) parts.push({ type: inStr ? "str" : "code", val: buf });
+  return parts;
+}
+
+function replaceExprKeywordsEnToId(seg) {
+  return seg
+    .replace(/\bsum\s+of\b/g, "jumlah dari")
+    .replace(/(?<!\.)\blen(?=\s*\()/g, "panjang")
+    .replace(/(?<!\.)\btrim(?=\s*\()/g, "rapikan")
+    .replace(/(?<!\.)\bupper(?=\s*\()/g, "besar")
+    .replace(/(?<!\.)\blower(?=\s*\()/g, "kecil")
+    .replace(/(?<!\.)\breplace(?=\s*\()/g, "ganti")
+    .replace(/(?<!\.)\barg(?=\s*\()/g, "argumen")
+    .replace(/(?<!\.)\bargc\b(?!\s*:)/g, "jumlah_arg")
+    .replace(/(?<!\.)\binput\b(?!\s*:)/g, "tanya")
+    .replace(/(?<!\.)\bread\b(?!\s*:)/g, "baca")
+    .replace(/\bto\b/g, "ke")
+    .replace(/\bin\b/g, "di")
+    .replace(/\btimes\b/g, "kali")
+    .replace(/\band\b|\bdan\b/g, "&&")
+    .replace(/\bor\b|\batau\b/g, "||")
+    .replace(/\bnot\b|\bbukan\b/g, "!")
+    .replace(/\bbenar\b/g, "true")
+    .replace(/\bsalah\b/g, "false");
+}
+
+function normalizeLine(raw) {
+  const parts = splitCodeAndStrings(raw);
+  if (!parts.length) return "";
+  if (parts[0].type === "code") {
+    let s = parts[0].val.trimStart();
+    if (/^else\s+if\b/.test(s)) s = s.replace(/^else\s+if\b/, "lain jika");
+    else if (/^elif\b/.test(s)) s = s.replace(/^elif\b/, "lain jika");
+    else if (/^if\b/.test(s)) s = s.replace(/^if\b/, "jika");
+    else if (/^else\b(?=\s*$)/.test(s)) s = "lain";
+    else if (/^end\b(?=\s*$)/.test(s)) s = "selesai";
+    else if (/^while\b/.test(s)) s = s.replace(/^while\b/, "selama");
+    else if (/^repeat\b/.test(s)) s = s.replace(/^repeat\b/, "ulangi");
+    else if (/^for\s+each\b/.test(s)) s = s.replace(/^for\s+each\b/, "untuk setiap");
+    else if (/^break\b(?=\s*$)/.test(s)) s = "berhenti";
+    else if (/^continue\b(?=\s*$)/.test(s)) s = "lanjut";
+    else if (/^(def|func)\b/.test(s)) s = s.replace(/^(def|func)\b/, "tugas");
+    else if (/^return\b/.test(s)) s = s.replace(/^return\b/, "kembali");
+    else if (/^try\b(?=\s*$)/.test(s)) s = "coba";
+    else if (/^(except|catch)\b/.test(s)) s = s.replace(/^(except|catch)\b/, "tangkap");
+    else if (/^import\b/.test(s)) s = s.replace(/^import\b/, "impor");
+    else if (/^print(?=\s|\(|")/.test(s)) s = s.replace(/^print\b/, "tampil");
+    else if (/^save(?=\s|\(|")/.test(s)) s = s.replace(/^save\b/, "simpan");
+    else if (/^exec(?=\s|\(|")/.test(s)) s = s.replace(/^exec\b/, "jalankan");
+    else if (/^(append|push)(?=\s)/.test(s)) s = s.replace(/^(append|push)\b/, "tambah");
+    parts[0].val = s;
+  }
+  const rebuilt = parts.map((p) => (p.type === "code" ? replaceExprKeywordsEnToId(p.val) : p.val)).join("");
+  return rebuilt.trim();
+}
+
+function unquoteStr(raw) {
+  let out = "";
+  for (let i = 1; i < raw.length - 1; i++) {
+    const ch = raw[i];
+    if (ch === "\\" && i + 1 < raw.length - 1) {
+      const nx = raw[i + 1];
+      if (nx === "n") out += "\n";
+      else if (nx === "t") out += "\t";
+      else if (nx === "r") out += "\r";
+      else if (nx === '"') out += '"';
+      else if (nx === "\\") out += "\\";
+      else out += nx;
+      i++;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function hasMatchedOuterParens(expr) {
+  if (!expr.startsWith("(") || !expr.endsWith(")")) return false;
+  let depth = 0;
+  let inStr = false;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (inStr) {
+      if (ch === "\\") { i++; continue; }
+      if (ch === '"') inStr = false;
+    } else {
+      if (ch === '"') inStr = true;
+      else if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0 && i < expr.length - 1) return false;
+      }
+    }
+  }
+  return depth === 0;
+}
+
+function splitTopLevel(expr, sepChar) {
+  const out = [];
+  let buf = "";
+  let p = 0, b = 0, c = 0;
+  let inStr = false;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (inStr) {
+      buf += ch;
+      if (ch === "\\" && i + 1 < expr.length) { buf += expr[++i]; continue; }
+      if (ch === '"') inStr = false;
+    } else {
+      if (ch === '"') { inStr = true; buf += ch; }
+      else if (ch === "(") { p++; buf += ch; }
+      else if (ch === ")") { p--; buf += ch; }
+      else if (ch === "[") { b++; buf += ch; }
+      else if (ch === "]") { b--; buf += ch; }
+      else if (ch === "{") { c++; buf += ch; }
+      else if (ch === "}") { c--; buf += ch; }
+      else if (ch === sepChar && p === 0 && b === 0 && c === 0) {
+        out.push(buf.trim());
+        buf = "";
+      } else buf += ch;
+    }
+  }
+  if (buf.trim() || out.length) out.push(buf.trim());
+  return out;
+}
+
+function splitAppendKe(rest) {
+  let p = 0, b = 0, c = 0, inStr = false;
+  let lastIdx = -1;
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i];
+    if (inStr) {
+      if (ch === "\\" && i + 1 < rest.length) { i++; continue; }
+      if (ch === '"') inStr = false;
+    } else {
+      if (ch === '"') inStr = true;
+      else if (ch === "(") p++;
+      else if (ch === ")") p--;
+      else if (ch === "[") b++;
+      else if (ch === "]") b--;
+      else if (ch === "{") c++;
+      else if (ch === "}") c--;
+      else if (p === 0 && b === 0 && c === 0 && rest.slice(i, i + 4) === " ke ") {
+        lastIdx = i;
+      }
+    }
+  }
+  if (lastIdx === -1) return null;
+  return { valExpr: rest.slice(0, lastIdx).trim(), target: rest.slice(lastIdx + 4).trim() };
+}
+
+function exprToJs(expr) {
+  const parts = splitCodeAndStrings(expr);
+  let out = "";
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.type === "str") {
+      out += part.val;
+      continue;
+    }
+    let seg = part.val;
+    seg = seg.replace(/jumlah\s+dari\s*\(\s*angka\s+di\s+([A-Za-z_]\w*)\s*\)/g, "__niat_sum_num($1)");
+    seg = seg.replace(/jumlah\s+dari\s*\(([^)]+)\)/g, "__niat_sum($1)");
+    seg = seg.replace(/jumlah\s+dari\s+([A-Za-z_]\w*)/g, "__niat_sum($1)");
+    seg = seg.replace(/(?<!\.)\bpanjang(?=\s*\()/g, "__niat_len");
+    seg = seg.replace(/(?<!\.)\brapikan(?=\s*\()/g, "__niat_trim");
+    seg = seg.replace(/(?<!\.)\bbesar(?=\s*\()/g, "__niat_upper");
+    seg = seg.replace(/(?<!\.)\bkecil(?=\s*\()/g, "__niat_lower");
+    seg = seg.replace(/(?<!\.)\bganti(?=\s*\()/g, "__niat_replace");
+    seg = seg.replace(/(?<!\.)\bargumen(?=\s*\()/g, "__niat_arg");
+    seg = seg.replace(/(?<!\.)\bjumlah_arg\b/g, "__niat_argc()");
+    seg = seg.replace(/(?<!\.)\bniat_str_trim(?=\s*\()/g, "__niat_trim");
+    seg = seg.replace(/(?<!\.)\bniat_str_upper(?=\s*\()/g, "__niat_upper");
+    seg = seg.replace(/(?<!\.)\bniat_str_lower(?=\s*\()/g, "__niat_lower");
+    seg = seg.replace(/(?<!\.)\bniat_str_replace(?=\s*\()/g, "__niat_replace");
+    seg = seg.replace(/(?<!\.)\bniat_arg(?=\s*\()/g, "__niat_arg");
+    seg = seg.replace(/(?<!\.)\bangka(?=\s*\()/g, "Number");
+    seg = seg.replace(/(?<!\.)\bteks(?=\s*\()/g, "String");
+    seg = seg.replace(/(?<!\.)\btanya(?=\s*\()/g, "__niat_tanya");
+    seg = seg.replace(/(?<!\.)\bbaca(?=\s*\()/g, "__niat_baca");
+
+    const next = parts[i + 1];
+    if (next && next.type === "str") {
+      if (/(?<!\.)\btanya\s*$/.test(seg)) {
+        seg = seg.replace(/tanya\s*$/, "__niat_tanya(");
+        out += seg + next.val + ")";
+        i++;
+        continue;
+      }
+      if (/(?<!\.)\bbaca\s*$/.test(seg)) {
+        seg = seg.replace(/baca\s*$/, "__niat_baca(");
+        out += seg + next.val + ")";
+        i++;
+        continue;
+      }
+    }
+    out += seg;
+  }
+  return out;
+}
+
+function parseCliArgs(raw) {
+  const args = [];
+  let i = 0;
+  while (i < raw.length) {
+    while (i < raw.length && /\s/.test(raw[i])) i++;
+    if (i >= raw.length) break;
+    if (raw[i] === '"') {
+      let s = "";
+      i++;
+      while (i < raw.length && raw[i] !== '"') {
+        if (raw[i] === "\\" && i + 1 < raw.length) { s += raw[i + 1]; i += 2; }
+        else s += raw[i++];
+      }
+      i++;
+      args.push(s);
+    } else {
+      let s = "";
+      while (i < raw.length && !/\s/.test(raw[i])) s += raw[i++];
+      args.push(s);
+    }
+  }
+  return args;
+}
+
+function parseSequence(lines, state, stopWords) {
+  const body = [];
+  while (state.idx < lines.length) {
+    const item = lines[state.idx];
+    const t = item.text;
+    if (stopWords.some((w) => t === w || (w === "lain jika" && t.startsWith("lain jika ")) || (w === "tangkap" && t.startsWith("tangkap")))) {
+      return { body, stoppedBy: t, stopLine: item };
+    }
+    state.idx++;
+    if (t.startsWith("jika ")) {
+      const branches = [];
+      let cond = t.slice(5).trim();
+      while (true) {
+        const res = parseSequence(lines, state, ["lain jika", "lain", "selesai"]);
+        branches.push({ cond, body: res.body });
+        if (!res.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'jika' belum ditutup 'selesai'.`);
+        state.idx++;
+        if (res.stoppedBy === "selesai") break;
+        if (res.stoppedBy.startsWith("lain jika ")) {
+          cond = res.stoppedBy.slice(10).trim();
+        } else {
+          const elseRes = parseSequence(lines, state, ["selesai"]);
+          if (!elseRes.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'lain' belum ditutup 'selesai'.`);
+          state.idx++;
+          branches.push({ cond: null, body: elseRes.body });
+          break;
+        }
+      }
+      body.push({ type: "if", branches, lineNo: item.lineNo });
+    } else if (t.startsWith("ulangi ")) {
+      const m = t.match(/^ulangi\s+(.+?)\s+kali$/);
+      if (!m) throw new Error(`Baris ${item.lineNo}: sintaks 'ulangi' harus berbentuk 'ulangi <n> kali'.`);
+      const res = parseSequence(lines, state, ["selesai"]);
+      if (!res.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'ulangi' belum ditutup 'selesai'.`);
+      state.idx++;
+      body.push({ type: "repeat", countExpr: m[1].trim(), body: res.body, lineNo: item.lineNo });
+    } else if (t.startsWith("selama ")) {
+      const condExpr = t.slice(7).trim();
+      const res = parseSequence(lines, state, ["selesai"]);
+      if (!res.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'selama' belum ditutup 'selesai'.`);
+      state.idx++;
+      body.push({ type: "while", condExpr, body: res.body, lineNo: item.lineNo });
+    } else if (t.startsWith("untuk setiap ")) {
+      const m = t.match(/^untuk\s+setiap\s+([A-Za-z_]\w*)\s+di\s+(.+)$/);
+      if (!m) throw new Error(`Baris ${item.lineNo}: sintaks 'untuk setiap <item> di <koleksi>'.`);
+      const res = parseSequence(lines, state, ["selesai"]);
+      if (!res.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'untuk setiap' belum ditutup 'selesai'.`);
+      state.idx++;
+      body.push({ type: "foreach", varName: m[1], iterExpr: m[2].trim(), body: res.body, lineNo: item.lineNo });
+    } else if (t.startsWith("tugas ")) {
+      const m = t.match(/^tugas\s+([A-Za-z_]\w*)\s*\(([^)]*)\)$/);
+      if (!m) throw new Error(`Baris ${item.lineNo}: sintaks 'tugas nama(param)'.`);
+      const params = m[2].trim() ? m[2].split(",").map((p) => p.trim()).filter(Boolean) : [];
+      const res = parseSequence(lines, state, ["selesai"]);
+      if (!res.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'tugas' belum ditutup 'selesai'.`);
+      state.idx++;
+      body.push({ type: "func", name: m[1], params, body: res.body, lineNo: item.lineNo });
+    } else if (t === "coba") {
+      const tryRes = parseSequence(lines, state, ["tangkap", "selesai"]);
+      if (!tryRes.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'coba' belum ditutup 'selesai'.`);
+      state.idx++;
+      let catchVar = null;
+      let catchBody = [];
+      if (tryRes.stoppedBy.startsWith("tangkap")) {
+        const cm = tryRes.stoppedBy.match(/^tangkap(?:\s+([A-Za-z_]\w*))?$/);
+        catchVar = cm && cm[1] ? cm[1] : null;
+        const cRes = parseSequence(lines, state, ["selesai"]);
+        if (!cRes.stoppedBy) throw new Error(`Baris ${item.lineNo}: blok 'tangkap' belum ditutup 'selesai'.`);
+        state.idx++;
+        catchBody = cRes.body;
+      }
+      body.push({ type: "try", tryBody: tryRes.body, catchVar, catchBody, lineNo: item.lineNo });
+    } else if (t === "berhenti") {
+      body.push({ type: "break", lineNo: item.lineNo });
+    } else if (t === "lanjut") {
+      body.push({ type: "continue", lineNo: item.lineNo });
+    } else if (t === "kembali" || t.startsWith("kembali ")) {
+      body.push({ type: "return", expr: t.slice(7).trim(), lineNo: item.lineNo });
+    } else if (t.startsWith("impor ")) {
+      body.push({ type: "import", raw: t, lineNo: item.lineNo });
+    } else if (t.startsWith("jalankan")) {
+      let rest = t.slice(8).trim();
+      if (hasMatchedOuterParens(rest)) rest = rest.slice(1, -1).trim();
+      body.push({ type: "exec", expr: rest, lineNo: item.lineNo });
+    } else if (t.startsWith("simpan ")) {
+      body.push({ type: "save", rest: t.slice(7).trim(), lineNo: item.lineNo });
+    } else if (t.startsWith("tambah ")) {
+      const sp = splitAppendKe(t.slice(7).trim());
+      if (!sp) throw new Error(`Baris ${item.lineNo}: sintaks 'tambah <nilai> ke <list>'.`);
+      body.push({ type: "append", valExpr: sp.valExpr, target: sp.target, lineNo: item.lineNo });
+    } else if (t.startsWith("tampil")) {
+      let rest = t.slice(6).trim();
+      if (hasMatchedOuterParens(rest)) rest = rest.slice(1, -1).trim();
+      body.push({ type: "print", expr: rest, lineNo: item.lineNo });
+    } else {
+      const mIdx = t.match(/^([A-Za-z_]\w*)\[(.+?)\]\s*=\s*(.+)$/);
+      const mAssign = t.match(/^([A-Za-z_]\w*)\s*(\+|-|\*|\/)?=\s*(.+)$/);
+      if (mIdx && !/^[=!]/.test(mIdx[3])) {
+        body.push({ type: "index_assign", target: mIdx[1], idxExpr: mIdx[2], valExpr: mIdx[3], lineNo: item.lineNo });
+      } else if (mAssign && !/^(==|!=)/.test(t.slice(mAssign[1].length).trim())) {
+        body.push({ type: "assign", name: mAssign[1], op: mAssign[2] || "", valExpr: mAssign[3], lineNo: item.lineNo });
+      } else {
+        body.push({ type: "expr", expr: t, lineNo: item.lineNo });
+      }
+    }
+  }
+  return { body, stoppedBy: null };
+}
+
+function runNiat(source, cliArgs) {
+  const startTime = performance.now();
+  const lines = [];
+  const rawLines = source.replace(/\r\n?/g, "\n").split("\n");
+  for (let i = 0; i < rawLines.length; i++) {
+    const norm = normalizeLine(rawLines[i]);
+    if (norm) lines.push({ lineNo: i + 1, raw: rawLines[i], text: norm });
+  }
+
+  const state = { idx: 0 };
+  const ast = parseSequence(lines, state, []).body;
+
+  const globals = Object.create(null);
+  const funcs = Object.create(null);
+  const vfs = Object.create(null);
+  let steps = 0;
+  let callDepth = 0;
+  let inTryDepth = 0;
+  let nativeSkipped = 0;
+
+  function checkBudget(lineNo) {
+    steps++;
+    if (steps > 250000 || (steps % 2000 === 0 && performance.now() - startTime > 1500)) {
+      throw new Error(`Batas eksekusi browser tercapai (baris ${lineNo}). Untuk loop jutaan iterasi seperti bench.nt, compile lokal dengan: niat build`);
+    }
+  }
+
+  function formatVal(v) {
+    if (v === null || v === undefined) return "";
+    if (Array.isArray(v)) return "[" + v.map(formatVal).join(", ") + "]";
+    if (typeof v === "object") return JSON.stringify(v);
+    return String(v);
+  }
+
+  const builtins = {
+    __niat_trim: (s) => String(s ?? "").trim(),
+    __niat_upper: (s) => String(s ?? "").toUpperCase(),
+    __niat_lower: (s) => String(s ?? "").toLowerCase(),
+    __niat_replace: (s, a, b) => String(s ?? "").split(String(a ?? "")).join(String(b ?? "")),
+    __niat_len: (x) => {
+      if (Array.isArray(x) || typeof x === "string") return x.length;
+      if (x && typeof x === "object") return Object.keys(x).length;
+      return 0;
+    },
+    __niat_sum: (x) => {
+      if (Array.isArray(x)) return x.reduce((acc, v) => acc + (Number(v) || 0), 0);
+      if (typeof x === "string") {
+        const nums = x.match(/-?\d+(?:\.\d+)?/g);
+        return nums ? nums.reduce((acc, v) => acc + Number(v), 0) : 0;
+      }
+      return Number(x) || 0;
+    },
+    __niat_sum_num: (x) => {
+      const s = Array.isArray(x) ? x.join(" ") : String(x ?? "");
+      const nums = s.match(/-?\d+(?:\.\d+)?/g);
+      return nums ? nums.reduce((acc, v) => acc + Number(v), 0) : 0;
+    },
+    __niat_argc: () => cliArgs.length,
+    __niat_arg: (i) => (cliArgs[i] !== undefined ? cliArgs[i] : ""),
+    __niat_tanya: (msg) => {
+      const ans = window.prompt(String(msg ?? "Input:"));
+      if (ans === null) return "";
+      if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(ans)) return Number(ans);
+      return ans;
+    },
+    __niat_baca: (path) => {
+      const key = String(path);
+      if (Object.prototype.hasOwnProperty.call(vfs, key)) return vfs[key];
+      if (inTryDepth > 0) throw new Error(`File '${key}' tidak ditemukan.`);
+      appendLine(`[info] file '${key}' belum ada di virtual FS browser.`, "line-warn");
+      return "";
+    },
+  };
+
+  function makeProxy(locals, lineNo) {
+    return new Proxy({}, {
+      has(_, prop) {
+        if (typeof prop === "symbol") return false;
+        return Object.prototype.hasOwnProperty.call(locals, prop)
+          || Object.prototype.hasOwnProperty.call(globals, prop)
+          || Object.prototype.hasOwnProperty.call(funcs, prop)
+          || Object.prototype.hasOwnProperty.call(builtins, prop);
+      },
+      get(_, prop) {
+        if (prop === Symbol.unscopables) return undefined;
+        if (Object.prototype.hasOwnProperty.call(locals, prop)) return locals[prop];
+        if (Object.prototype.hasOwnProperty.call(globals, prop)) return globals[prop];
+        if (Object.prototype.hasOwnProperty.call(funcs, prop)) {
+          return (...args) => callFunc(prop, args, lineNo);
+        }
+        if (Object.prototype.hasOwnProperty.call(builtins, prop)) return builtins[prop];
+        return undefined;
+      },
+    });
+  }
+
+  function evalExpr(expr, locals, lineNo) {
+    if (!expr) return null;
+    const js = exprToJs(expr);
+    try {
+      const fn = new Function("__ctx", "with (__ctx) { return (" + js + "); }");
+      return fn(makeProxy(locals, lineNo));
+    } catch (e) {
+      throw new Error(`Baris ${lineNo}: gagal evaluasi '${expr}' (${e.message})`);
+    }
+  }
+
+  function interpolateString(decoded, locals, lineNo) {
+    let out = "";
+    let i = 0;
+    while (i < decoded.length) {
+      if (decoded[i] === "{") {
+        let j = i + 1;
+        let depth = 1;
+        let inStr = false;
+        while (j < decoded.length && depth > 0) {
+          const ch = decoded[j];
+          if (inStr) {
+            if (ch === "\\" && j + 1 < decoded.length) { j += 2; continue; }
+            if (ch === '"') inStr = false;
+          } else {
+            if (ch === '"') inStr = true;
+            else if (ch === "{") depth++;
+            else if (ch === "}") depth--;
+          }
+          j++;
+        }
+        if (depth === 0) {
+          const inner = decoded.slice(i + 1, j - 1).trim();
+          if (inner) out += formatVal(evalExpr(normalizeLine(inner), locals, lineNo));
+          i = j;
+          continue;
+        }
+      }
+      out += decoded[i++];
+    }
+    return out;
+  }
+
+  function evalPrintArg(argExpr, locals, lineNo) {
+    const plusTerms = splitTopLevel(argExpr, "+");
+    let acc = null;
+    for (const term of plusTerms) {
+      let val;
+      if (/^"(?:\\.|[^"\\])*"$/.test(term)) {
+        val = interpolateString(unquoteStr(term), locals, lineNo);
+      } else {
+        val = evalExpr(term, locals, lineNo);
+      }
+      if (acc === null) acc = val;
+      else acc = (typeof acc === "number" && typeof val === "number") ? acc + val : formatVal(acc) + formatVal(val);
+    }
+    return formatVal(acc);
+  }
+
+  function setVar(locals, paramSet, name, val) {
+    if (locals !== globals && (paramSet.has(name) || Object.prototype.hasOwnProperty.call(locals, name))) {
+      locals[name] = val;
+    } else if (Object.prototype.hasOwnProperty.call(globals, name)) {
+      globals[name] = val;
+    } else {
+      locals[name] = val;
+    }
+  }
+
+  function getVar(locals, name) {
+    if (Object.prototype.hasOwnProperty.call(locals, name)) return locals[name];
+    if (Object.prototype.hasOwnProperty.call(globals, name)) return globals[name];
+    return undefined;
+  }
+
+  function callFunc(name, args, lineNo) {
+    const def = funcs[name];
+    if (!def) throw new Error(`Baris ${lineNo}: tugas '${name}' tidak ditemukan.`);
+    callDepth++;
+    if (callDepth > 200) throw new Error(`Baris ${lineNo}: rekursi terlalu dalam (>200).`);
+    const localEnv = Object.create(null);
+    const paramSet = new Set(def.params);
+    def.params.forEach((p, idx) => { localEnv[p] = idx < args.length ? args[idx] : null; });
+    try {
+      execBlock(def.body, localEnv, paramSet);
+    } catch (sig) {
+      callDepth--;
+      if (sig instanceof ReturnSignal) return sig.value;
+      throw sig;
+    }
+    callDepth--;
+    return null;
+  }
+
+  function execBlock(stmts, locals, paramSet) {
+    for (const st of stmts) {
+      checkBudget(st.lineNo);
+      switch (st.type) {
+        case "func":
+          funcs[st.name] = { params: st.params, body: st.body };
+          break;
+        case "assign": {
+          const val = evalExpr(st.valExpr, locals, st.lineNo);
+          if (!st.op) setVar(locals, paramSet, st.name, val);
+          else {
+            const cur = getVar(locals, st.name);
+            let next;
+            if (st.op === "+") next = (typeof cur === "number" && typeof val === "number") ? cur + val : formatVal(cur) + formatVal(val);
+            else if (st.op === "-") next = Number(cur) - Number(val);
+            else if (st.op === "*") next = Number(cur) * Number(val);
+            else next = Number(cur) / Number(val);
+            setVar(locals, paramSet, st.name, next);
+          }
+          break;
+        }
+        case "index_assign": {
+          const container = getVar(locals, st.target);
+          if (!container || typeof container !== "object") throw new Error(`Baris ${st.lineNo}: '${st.target}' bukan list atau kamus.`);
+          const idx = evalExpr(st.idxExpr, locals, st.lineNo);
+          const val = evalExpr(st.valExpr, locals, st.lineNo);
+          container[idx] = val;
+          break;
+        }
+        case "append": {
+          let arr = getVar(locals, st.target);
+          if (!Array.isArray(arr)) {
+            arr = [];
+            setVar(locals, paramSet, st.target, arr);
+          }
+          arr.push(evalExpr(st.valExpr, locals, st.lineNo));
+          break;
+        }
+        case "print": {
+          if (!st.expr) { appendLine("", "line-out"); break; }
+          const args = splitTopLevel(st.expr, ",");
+          appendLine(args.map((a) => evalPrintArg(a, locals, st.lineNo)).join(" "), "line-out");
+          break;
+        }
+        case "exec": {
+          const cmd = formatVal(evalExpr(st.expr, locals, st.lineNo));
+          nativeSkipped++;
+          appendLine(`[mode browser — native only] $ ${cmd}`, "line-warn");
+          break;
+        }
+        case "import":
+          appendLine(`[info] '${st.raw}' hanya didukung di mode lokal (niat run/build).`, "line-info");
+          break;
+        case "save": {
+          const m = st.rest.match(/^("(?:\\.|[^"\\])*")\s+(.+)$/);
+          if (m) {
+            const path = unquoteStr(m[1]);
+            const content = evalExpr(m[2], locals, st.lineNo);
+            vfs[path] = formatVal(content);
+            appendLine(`[virtual fs] disimpan ke '${path}'`, "line-info");
+          } else {
+            throw new Error(`Baris ${st.lineNo}: sintaks 'simpan "nama_file" "isi"'.`);
+          }
+          break;
+        }
+        case "if": {
+          for (const br of st.branches) {
+            if (br.cond === null || evalExpr(br.cond, locals, st.lineNo)) {
+              execBlock(br.body, locals, paramSet);
+              break;
+            }
+          }
+          break;
+        }
+        case "repeat": {
+          const n = Math.floor(Number(evalExpr(st.countExpr, locals, st.lineNo)) || 0);
+          for (let i = 0; i < n; i++) {
+            checkBudget(st.lineNo);
+            try { execBlock(st.body, locals, paramSet); }
+            catch (sig) {
+              if (sig instanceof BreakSignal) break;
+              if (sig instanceof ContinueSignal) continue;
+              throw sig;
+            }
+          }
+          break;
+        }
+        case "while": {
+          while (evalExpr(st.condExpr, locals, st.lineNo)) {
+            checkBudget(st.lineNo);
+            try { execBlock(st.body, locals, paramSet); }
+            catch (sig) {
+              if (sig instanceof BreakSignal) break;
+              if (sig instanceof ContinueSignal) continue;
+              throw sig;
+            }
+          }
+          break;
+        }
+        case "foreach": {
+          const col = evalExpr(st.iterExpr, locals, st.lineNo);
+          const seq = Array.isArray(col) ? col : (typeof col === "string" ? Array.from(col) : (col && typeof col === "object" ? Object.keys(col) : []));
+          for (const el of seq) {
+            checkBudget(st.lineNo);
+            setVar(locals, paramSet, st.varName, el);
+            try { execBlock(st.body, locals, paramSet); }
+            catch (sig) {
+              if (sig instanceof BreakSignal) break;
+              if (sig instanceof ContinueSignal) continue;
+              throw sig;
+            }
+          }
+          break;
+        }
+        case "try": {
+          inTryDepth++;
+          try {
+            execBlock(st.tryBody, locals, paramSet);
+          } catch (e) {
+            if (e instanceof BreakSignal || e instanceof ContinueSignal || e instanceof ReturnSignal) throw e;
+            inTryDepth--;
+            if (st.catchVar) setVar(locals, paramSet, st.catchVar, e.message);
+            execBlock(st.catchBody, locals, paramSet);
+            break;
+          }
+          inTryDepth--;
+          break;
+        }
+        case "break": throw new BreakSignal();
+        case "continue": throw new ContinueSignal();
+        case "return": throw new ReturnSignal(st.expr ? evalExpr(st.expr, locals, st.lineNo) : null);
+        case "expr":
+          evalExpr(st.expr, locals, st.lineNo);
+          break;
+      }
+    }
+  }
+
+  execBlock(ast, globals, new Set());
+  return { ms: performance.now() - startTime, nativeSkipped };
+}
+
+function runCurrent() {
+  clearConsole();
+  const cliArgs = parseCliArgs(cliArgsEl.value.trim());
+  try {
+    const res = runNiat(codeEl.value, cliArgs);
+    const msStr = res.ms.toFixed(1) + " ms";
+    if (res.nativeSkipped > 0) {
+      setStatus(`${res.nativeSkipped} native dilewati · ${msStr}`, "warn");
+    } else {
+      setStatus(`selesai · ${msStr}`, "ok");
+    }
+  } catch (e) {
+    appendLine("Error: " + e.message, "line-err");
+    setStatus("error", "err");
+  }
+}
+
+document.getElementById("runBtn").addEventListener("click", runCurrent);
+loadExample(0);
+</script>
+</body>
+</html>
