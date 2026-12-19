@@ -1,5 +1,9 @@
 # Niat Language (.nt) v1.2
 
+[![Live Playground](https://img.shields.io/badge/Live_Playground-Try_in_Browser-2ea043?style=flat-square)](https://weirdechomedia-maker.github.io/niat/) [![Release](https://img.shields.io/badge/Release-v1.2.0-58a6ff?style=flat-square)](https://github.com/weirdechomedia-maker/niat/releases/tag/v1.2.0)
+
+> **Coba langsung di browser tanpa instal:** [https://weirdechomedia-maker.github.io/niat/](https://weirdechomedia-maker.github.io/niat/)
+
 **Niat** adalah bahasa pemrograman ringan **Bilingual (Bahasa Indonesia + English)** yang dilengkapi mode **interpreter** dan **transpiler C** (`gcc -O3 -march=native -flto -s`) dengan ukuran *native binary* stabil di kisaran **~66 KB**.
 
 ## Benchmark (10 Juta Iterasi Floating-Point)
