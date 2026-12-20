@@ -140,29 +140,29 @@ Seluruh optimasi di bawah tetap menjaga **paritas 18/18 PASS** dan ukuran binary
 
 ### Benchmark: 100K Insert + 100K Lookup
 
-Diukur menggunakan waktu eksekusi terbaik dari 3 kali *run* (termasuk *startup* proses) pada lingkungan pengujian lokal.
+Diukur menggunakan `python3 /opt/niat/tests/bench_dict.py` (waktu terbaik dari 3 kali *run*, termasuk *startup* proses).
 
 #### 1. Integer Key (`d[i] = i`, cek `d[i] != ""`)
 
 | Bahasa / Implementasi | Waktu (ms) | Catatan |
 | :--- | ---: | :--- |
-| Rust (`HashMap`, `rustc -O`) | 19.42 ms | Baseline HashMap bawaan |
-| **Niat (`Hybrid + HasInt`)** | **24.43 ms** | Array part + cek `arr_used` langsung |
-| C (`gcc -O3`, hash table) | 36.02 ms | Open-addressing + Fibonacci hash |
-| Python (`dict`) | 89.96 ms | Interpreter |
-| Node.js (`Map`) | 104.82 ms | V8 runtime |
+| **Niat (`Hybrid + HasInt`)** | **5.62 ms** | Array part + cek `arr_used` langsung |
+| C (`gcc -O3`, hash table) | 16.73 ms | Open-addressing + Fibonacci hash |
+| Rust (`HashMap`, `rustc -O`) | 21.02 ms | Baseline HashMap bawaan |
+| Python (`dict`) | 84.91 ms | Interpreter |
+| Node.js (`Map`) | 108.11 ms | V8 runtime |
 
 #### 2. String Key Pendek (`d["k" + i] = i`, cek `d["k" + i] != ""`)
 
 | Bahasa / Implementasi | Waktu (ms) | Catatan |
 | :--- | ---: | :--- |
-| **Niat (`SSO + Ring Buffer`)** | **60.33 ms** | Inline key 8-byte + concat tanpa `malloc` |
-| C (`gcc -O3`, hash table) | 75.39 ms | Menggunakan `snprintf("k%ld")` |
-| Rust (`HashMap`, `rustc -O`) | 108.87 ms | Menggunakan `format!("k{}")` + SipHash |
-| Python (`dict`) | 207.74 ms | Interpreter |
-| Node.js (`Map`) | 224.03 ms | V8 runtime |
+| C (`gcc -O3`, hash table) | 78.33 ms | Menggunakan `snprintf("k%ld")` |
+| **Niat (`SSO + Ring Buffer`)** | **99.49 ms** | Inline key 8-byte + concat tanpa `malloc` |
+| Rust (`HashMap`, `rustc -O`) | 116.06 ms | Menggunakan `format!("k{}")` + SipHash |
+| Python (`dict`) | 213.02 ms | Interpreter |
+| Node.js (`Map`) | 276.44 ms | V8 runtime |
 
-> **Catatan:** Pada uji *single-run* terpisah di luar rangkaian 5 bahasa, Niat mencatat **14.42 ms** untuk integer key dan **59.41 ms** untuk string key (variasi dipengaruhi beban CPU/jadwal proses).
+> **Catatan:** Angka dapat bervariasi antar-run tergantung beban CPU/jadwal proses lokal (pada *run* terpisah sebelumnya, `SSO + Ring Buffer` sempat mencatat **59.41–60.33 ms**).
 
 ### Ringkasan Progres Optimasi
 
