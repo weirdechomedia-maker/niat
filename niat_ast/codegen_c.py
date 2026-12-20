@@ -344,7 +344,8 @@ class CCodeGen:
             te = self._emit_expr(expr.target, scope, promoted, rename)
             ie = self._emit_expr(expr.index, scope, promoted, rename)
             if tt == "dict":
-                return f"niat_dict_get_str(&{te}, {ie})"
+                ke = self._emit_to_str(expr.index, scope, promoted, rename)
+                return f"niat_dict_get_str(&{te}, {ke})"
             return f"{te}[(long)({ie})]"
         if isinstance(expr, A.Call):
             nm = expr.name
@@ -478,10 +479,11 @@ class CCodeGen:
                 ie = self._emit_expr(node.index, scope, promoted, rename)
                 ve = self._emit_expr(node.value, scope, promoted, rename)
                 if tt == "dict":
+                    ke = self._emit_to_str(node.index, scope, promoted, rename)
                     if self._expr_type(node.value, scope, rename) == "str":
-                        out.append(f"{indent}niat_dict_set_str(&{te}, {ie}, {ve});")
+                        out.append(f"{indent}niat_dict_set_str(&{te}, {ke}, {ve});")
                     else:
-                        out.append(f"{indent}niat_dict_set_num(&{te}, {ie}, (double)({ve}));")
+                        out.append(f"{indent}niat_dict_set_num(&{te}, {ke}, (double)({ve}));")
                 else:
                     out.append(f"{indent}{te}[(long)({ie})] {node.op} {ve};")
 
