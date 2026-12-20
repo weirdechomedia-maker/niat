@@ -507,6 +507,67 @@ int main(void) {
         note: "Di C, kode dibagi melalui header file (.h) dengan direktif #include."
       }
     }
+  },
+  {
+    id: "error_handling",
+    title: "Error Handling",
+    items: {
+      niat_id: {
+        code: `coba
+    isi = baca "data.txt"
+    tampil isi
+tangkap
+    tampil "File tidak ditemukan!"
+selesai`,
+        note: "Blok coba/tangkap langsung menangani error tanpa membuat program crash."
+      },
+      niat_en: {
+        code: `try
+    data = read "data.txt"
+    print data
+catch
+    print "File not found!"
+end`,
+        note: "Versi bahasa Inggris dengan perilaku identik dan penutup blok 'end'."
+      },
+      python: {
+        code: `try:
+    with open("data.txt") as f:
+        print(f.read())
+except FileNotFoundError:
+    print("File tidak ditemukan!")`,
+        note: "Python memungkinkan penangkapan jenis error spesifik seperti FileNotFoundError."
+      },
+      js: {
+        code: `import fs from "node:fs";
+
+try {
+  const data = fs.readFileSync("data.txt", "utf8");
+  console.log(data);
+} catch (err) {
+  console.log("File tidak ditemukan!");
+}`,
+        note: "Node.js memakai try/catch standar dengan impor modul filesystem eksplisit."
+      },
+      c: {
+        code: `#include <stdio.h>
+
+int main(void) {
+    FILE *f = fopen("data.txt", "r");
+    if (f == NULL) {
+        printf("File tidak ditemukan!\n");
+        return 1;
+    }
+    char buf[256];
+    while (fgets(buf, sizeof(buf), f)) {
+        printf("%s", buf);
+    }
+    fclose(f);
+    return 0;
+}`,
+        note: "C tidak punya try/catch bawaan: harus cek pointer NULL, alokasi buffer, dan fclose() manual."
+      }
+    }
   }
 ];
 
@@ -517,11 +578,11 @@ function escapeHtml(s) {
 function highlight(code, lang) {
   let html = escapeHtml(code);
   const kws = {
-    niat_id: /\b(tampil|selama|jika|lain|selesai|tugas|kembali|impor)\b/g,
-    niat_en: /\b(print|while|if|else|end|func|return|import)\b/g,
-    python: /\b(for|in|range|if|elif|else|print|def|return|from|import)\b/g,
-    js: /\b(for|let|const|if|else|console|log|export|import|from|function|return)\b/g,
-    c: /\b(int|void|for|if|else|return|printf|putchar|include)\b/g
+    niat_id: /\b(tampil|selama|jika|lain|selesai|tugas|kembali|impor|coba|tangkap|baca)\b/g,
+    niat_en: /\b(print|while|if|else|end|func|return|import|try|catch|read)\b/g,
+    python: /\b(for|in|range|if|elif|else|print|def|return|from|import|try|except|with|open|as|FileNotFoundError)\b/g,
+    js: /\b(for|let|const|if|else|console|log|export|import|from|function|return|try|catch)\b/g,
+    c: /\b(int|void|for|if|else|return|printf|putchar|include|FILE|NULL|fopen|fclose|fgets|char|while|sizeof)\b/g
   }[lang];
 
   html = html.replace(/(\/\/.*$|#.*$)/gm, '<span class="cmt">$1</span>');
