@@ -4,7 +4,7 @@ from . import ast_nodes as A
 
 
 NUMERIC_TYPES = {"long", "double"}
-LIST_TYPES = {"list_empty", "list_double", "list_str"}
+LIST_TYPES = {"list_empty", "list_long", "list_double", "list_str"}
 
 STR_BUILTINS = {
     "rapikan", "trim", "besar", "upper", "kecil", "lower",
@@ -189,6 +189,8 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
         el_types = [_infer_expr_type(it, scope, funcs) for it in expr.items]
         if all(t == "str" for t in el_types):
             return "list_str"
+        if all(t == "long" for t in el_types):
+            return "list_long"
         return "list_double"
     if isinstance(expr, A.DictLit):
         return "dict"
@@ -223,6 +225,8 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
             return "str"
         if tt == "list_str":
             return "str"
+        if tt == "list_long":
+            return "long"
         if tt == "list_double":
             return "double"
         return "unknown"
@@ -407,6 +411,8 @@ def analyze(program: A.Program) -> TypeInfo:
                             changed = True
                     elif vt in LIST_TYPES:
                         new = "list_double" if name in summed_lists else vt
+                        if old == "list_double" and new == "list_long":
+                            new = "list_double"
                         if old != new:
                             scope[name] = new
                             changed = True
@@ -447,10 +453,15 @@ def analyze(program: A.Program) -> TypeInfo:
                     elif scope.get(lname, "list_empty") == "list_empty":
                         vt = _infer_expr_type(node.value, scope, info.funcs)
                         if vt != "unknown":
-                            new_lt = "list_str" if vt == "str" else "list_double"
+                            new_lt = "list_str" if vt == "str" else ("list_long" if vt == "long" else "list_double")
                             if scope.get(lname) != new_lt:
                                 scope[lname] = new_lt
                                 changed = True
+                    elif scope.get(lname) == "list_long":
+                        vt = _infer_expr_type(node.value, scope, info.funcs)
+                        if vt == "double":
+                            scope[lname] = "list_double"
+                            changed = True
             elif isinstance(node, A.Print):
                 for a in node.args:
                     if scan_expr_calls(a, scope, owner):
@@ -502,7 +513,7 @@ def analyze(program: A.Program) -> TypeInfo:
                 if scan_expr_calls(node.iterable, scope, owner):
                     changed = True
                 it_t = _infer_expr_type(node.iterable, scope, info.funcs)
-                elem_t = "str" if it_t == "list_str" else ("double" if it_t == "list_double" else "unknown")
+                elem_t = "str" if it_t == "list_str" else ("long" if it_t == "list_long" else ("double" if it_t == "list_double" else "unknown"))
                 if elem_t != "unknown" and info.foreach_elem_types.get(id(node)) != elem_t:
                     info.foreach_elem_types[id(node)] = elem_t
                     changed = True

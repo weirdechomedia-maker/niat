@@ -632,6 +632,18 @@ static inline double niat_jumlah_list(const double* arr, long len) {
     for (long i = 0; i < len; i++) total += arr[i];
     return total;
 }
+static inline void niat_long_list_push(long** arr, long* len, long* cap, long val) {
+    if (*len >= *cap) {
+        *cap = (*cap == 0) ? 8 : (*cap * 2);
+        *arr = (long*)realloc(*arr, (size_t)(*cap) * sizeof(long));
+    }
+    (*arr)[(*len)++] = val;
+}
+static inline long niat_jumlah_long_list(const long* arr, long len) {
+    long total = 0;
+    for (long i = 0; i < len; i++) total += arr[i];
+    return total;
+}
 
 static void niat_simpan(const char* path, const char* content) {
     FILE* f = fopen(path, "wb");

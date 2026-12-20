@@ -60,6 +60,8 @@ def c_type_for(t: str) -> str:
         return "NiatDict"
     if t == "list_str":
         return "char**"
+    if t == "list_long":
+        return "long*"
     if t == "list_double":
         return "double*"
     return "long"
@@ -227,6 +229,8 @@ class CCodeGen:
                 out.append(f"{indent}long {name} = 0;")
             elif t == "dict":
                 out.append(f"{indent}NiatDict {name} = niat_dict_new();")
+            elif t == "list_long":
+                out.append(f"{indent}long* {name} = NULL; long {name}_len = 0; long {name}_cap = 0;")
             elif t == "list_double":
                 out.append(f"{indent}double* {name} = NULL; long {name}_len = 0; long {name}_cap = 0;")
             elif t == "list_str":
@@ -298,7 +302,7 @@ class CCodeGen:
         if isinstance(expr, A.SumList):
             if isinstance(expr.target, A.Var):
                 nm = expr.target.name
-                return f"niat_jumlah_list({nm}, {nm}_len)"
+                return f"((double)niat_jumlah_long_list({nm}, {nm}_len))" if scope.get(nm) == "list_long" else f"niat_jumlah_list({nm}, {nm}_len)"
             raise RuntimeError("jumlah dari hanya mendukung nama variabel list")
         if isinstance(expr, A.UnaryOp):
             oe = self._emit_expr(expr.operand, scope, promoted, rename)
@@ -363,7 +367,7 @@ class CCodeGen:
             if nm in ("tanya", "input"):
                 return f"niat_tanya({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in LEN_BUILTINS:
-                if a and isinstance(a[0], A.Var) and scope.get(a[0].name) in ("list_double", "list_str", "list_empty"):
+                if a and isinstance(a[0], A.Var) and scope.get(a[0].name) in ("list_long", "list_double", "list_str", "list_empty"):
                     return f"{a[0].name}_len"
                 return f"niat_jumlah({self._emit_to_str(a[0], scope, promoted, rename)})"
             c_args = ", ".join(self._emit_expr(arg, scope, promoted, rename) for arg in a)
@@ -443,6 +447,9 @@ class CCodeGen:
                             out.append(
                                 f"{indent}niat_str_list_push(&{name}, &{name}_len, &{name}_cap, {self._emit_to_str(it, scope, promoted, rename)});"
                             )
+                        elif t == "list_long":
+                            ve = self._emit_expr(it, scope, promoted, rename)
+                            out.append(f"{indent}niat_long_list_push(&{name}, &{name}_len, &{name}_cap, (long)({ve}));")
                         else:
                             ve = self._emit_expr(it, scope, promoted, rename)
                             if self._expr_type(it, scope, rename) == "str":
@@ -485,6 +492,9 @@ class CCodeGen:
                     if lt == "list_str":
                         ve = self._emit_to_str(node.value, scope, promoted, rename)
                         out.append(f"{indent}niat_str_list_push(&{lname}, &{lname}_len, &{lname}_cap, {ve});")
+                    elif lt == "list_long":
+                        ve = self._emit_expr(node.value, scope, promoted, rename)
+                        out.append(f"{indent}niat_long_list_push(&{lname}, &{lname}_len, &{lname}_cap, (long)({ve}));")
                     else:
                         ve = self._emit_expr(node.value, scope, promoted, rename)
                         if self._expr_type(node.value, scope, rename) == "str":
@@ -603,7 +613,7 @@ class CCodeGen:
                     lname = node.iterable.name
                     lt = scope.get(lname, "list_double")
                     fi = self.next_id("fi")
-                    elem_t = "str" if lt == "list_str" else "double"
+                    elem_t = "str" if lt == "list_str" else ("long" if lt == "list_long" else "double")
                     elem_c = "char*" if elem_t == "str" else "double"
                     out.append(f"{indent}for (long {fi} = 0; {fi} < {lname}_len; {fi}++) {{")
                     out.append(f"{indent}    {elem_c} {node.var} = {lname}[{fi}];")
