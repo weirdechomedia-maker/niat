@@ -322,6 +322,19 @@ class CCodeGen:
                 le = self._emit_expr(expr.left, scope, promoted, rename)
                 re_ = self._emit_expr(expr.right, scope, promoted, rename)
                 return f"(({le}) || ({re_}))"
+            if expr.op in ("==", "!="):
+                idx_node, empty_side = None, False
+                if isinstance(expr.left, A.Index) and isinstance(expr.right, A.StringLit) and expr.right.value == "":
+                    idx_node, empty_side = expr.left, True
+                elif isinstance(expr.right, A.Index) and isinstance(expr.left, A.StringLit) and expr.left.value == "":
+                    idx_node, empty_side = expr.right, True
+                if empty_side and self._expr_type(idx_node.target, scope, rename) == "dict":
+                    it = self._expr_type(idx_node.index, scope, rename)
+                    if it not in ("str", "double"):
+                        te = self._emit_expr(idx_node.target, scope, promoted, rename)
+                        ie = self._emit_expr(idx_node.index, scope, promoted, rename)
+                        call = f"niat_dict_has_int(&{te}, (long)({ie}))"
+                        return call if expr.op == "!=" else f"(!{call})"
             if expr.op in ("==", "!=", "<", "<=", ">", ">=") and (lt == "str" or rt == "str"):
                 le = self._emit_to_str(expr.left, scope, promoted, rename)
                 re_ = self._emit_to_str(expr.right, scope, promoted, rename)

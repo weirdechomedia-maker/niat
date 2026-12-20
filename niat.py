@@ -656,6 +656,10 @@ static inline char* niat_dict_get_int_str(const NiatDict* d, long k) {
     }
     return niat_dict_get_str(d, niat_str_long(k));
 }
+static inline int niat_dict_has_int(const NiatDict* d, long k) {
+    if (k >= 0 && (size_t)k < d->arr_cap && d->arr_used[k]) return 1;
+    return niat_dict_get_str(d, niat_str_long(k))[0] != '\0';
+}
 
 static inline void niat_dict_grow(NiatDict* d) {
     size_t ncap = d->cap ? d->cap * 2 : 16;
