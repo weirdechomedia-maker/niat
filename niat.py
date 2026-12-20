@@ -1869,7 +1869,7 @@ if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "--build":
         raw_args = sys.argv[2:]
         keep_c = False
-        use_ast = False
+        use_legacy = False
         out_path = ""
         files = []
         i = 0
@@ -1878,8 +1878,11 @@ if __name__ == "__main__":
             if a == "--keep-c":
                 keep_c = True
                 i += 1
+            elif a == "--legacy":
+                use_legacy = True
+                i += 1
             elif a == "--ast":
-                use_ast = True
+                use_legacy = False
                 i += 1
             elif a in ("-o", "--output"):
                 if i + 1 >= len(raw_args):
@@ -1896,22 +1899,22 @@ if __name__ == "__main__":
         if not files:
             print("[Niat Error] File .nt tidak disebutkan.")
             sys.exit(1)
-        if use_ast:
+        if use_legacy:
+            if out_path:
+                print("[Niat Error] Flag -o tidak didukung pada mode --legacy.")
+                sys.exit(1)
+            build_niat(files[0], keep_c=keep_c)
+        else:
             niat_dir = os.path.dirname(os.path.abspath(__file__))
             if niat_dir not in sys.path:
                 sys.path.insert(0, niat_dir)
             from niat_ast.__main__ import build_ast
             build_ast(files[0], keep_c=keep_c, output=out_path)
-        else:
-            if out_path:
-                print("[Niat Error] Flag -o saat ini hanya didukung bersama --ast.")
-                sys.exit(1)
-            build_niat(files[0], keep_c=keep_c)
     elif len(sys.argv) >= 2:
         kode = proses_impor(sys.argv[1])
         jalankan_niat(kode, sys.argv[2:])
     else:
         print("Pemakaian:")
-        print("  niat run <file.nt>                          (jalankan langsung)")
-        print("  niat --build <file.nt> [--keep-c]           (engine regex v1.2.4)")
-        print("  niat --build <file.nt> --ast [-o out]       (engine AST v1.3)")
+        print("  niat <file.nt>                                   (jalankan langsung)")
+        print("  niat --build <file.nt> [--keep-c] [-o out]       (default: engine AST v1.3)")
+        print("  niat --build <file.nt> --legacy [--keep-c]       (fallback: engine regex v1.2.4)")
