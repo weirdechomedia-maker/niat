@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Bandingkan Bahasa — Niat v1.4</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #121722;
+    --panel-2: #171e2c;
+    --border: #253044;
+    --text: #e6edf3;
+    --muted: #8b9bb4;
+    --accent: #34d399;
+    --accent-dim: rgba(52, 211, 153, 0.14);
+    --kw: #f472b6;
+    --str: #fcd34d;
+    --num: #60a5fa;
+    --cmt: #64748b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  header {
+    border-bottom: 1px solid var(--border);
+    background: rgba(18, 23, 34, 0.92);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    backdrop-filter: blur(8px);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 14px 16px; }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.2px; }
+  h1 span { color: var(--accent); font-weight: 700; }
+  .back-btn {
+    color: var(--text);
+    text-decoration: none;
+    font-size: 0.85rem;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+  .back-btn:hover { border-color: var(--accent); color: var(--accent); }
+  main { max-width: 1120px; margin: 0 auto; padding: 18px 16px 40px; }
+  .intro { color: var(--muted); font-size: 0.92rem; margin: 0 0 16px; }
+  .controls {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .chip {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 0.84rem;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .chip.active {
+    background: var(--accent-dim);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .lang-tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    margin-bottom: 12px;
+  }
+  .tab {
+    flex: 0 0 auto;
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .tab.active {
+    background: var(--panel-2);
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: none;
+  }
+  .card.active { display: block; }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.86rem;
+    font-weight: 600;
+  }
+  .badge {
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .badge.niat { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+  pre {
+    margin: 0;
+    padding: 14px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.55;
+    tab-size: 4;
+  }
+  .card-note {
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    font-size: 0.8rem;
+    color: var(--muted);
+    background: rgba(11, 14, 20, 0.45);
+  }
+  .kw { color: var(--kw); font-weight: 600; }
+  .str { color: var(--str); }
+  .num { color: var(--num); }
+  .cmt { color: var(--cmt); font-style: italic; }
+  h2 { font-size: 1rem; margin: 26px 0 10px; }
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 620px;
+    font-size: 0.84rem;
+  }
+  th, td {
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  th { background: var(--panel-2); color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .hl { color: var(--accent); font-weight: 600; }
+  .cta {
+    margin-top: 22px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 0.88rem;
+  }
+  .cta a {
+    background: var(--accent);
+    color: #062118;
+    text-decoration: none;
+    font-weight: 700;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 0.84rem;
+  }
+  @media (min-width: 860px) {
+    .lang-tabs { display: none; }
+    .grid { grid-template-columns: repeat(2, 1fr); }
+    .card { display: block; }
+    .card.span-2 { grid-column: span 2; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <h1><span>Niat v1.4</span> · Bandingkan Bahasa</h1>
+    <a class="back-btn" href="./index.html">← Kembali ke Playground</a>
+  </div>
+</header>
+
+<main>
+  <p class="intro">
+    Lihat langsung bagaimana logika yang sama ditulis di <strong>Niat (Indonesia &amp; Inggris)</strong> dibanding <strong>Python</strong>, <strong>JavaScript</strong>, dan <strong>C</strong>.
+  </p>
+
+  <div class="controls" id="caseControls"></div>
+  <div class="lang-tabs" id="langTabs"></div>
+  <div class="grid" id="cardsGrid"></div>
+
+  <h2>Perbandingan Teknis Singkat</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Aspek</th>
+          <th class="hl">Niat v1.4</th>
+          <th>Python</th>
+          <th>JavaScript</th>
+          <th>C</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Sintaks Kata Kunci</td>
+          <td class="hl">Bilingual (ID &amp; EN)</td>
+          <td>Inggris</td>
+          <td>Inggris</td>
+          <td>Inggris</td>
+        </tr>
+        <tr>
+          <td>Penutup Blok</td>
+          <td><code>selesai</code> / <code>end</code></td>
+          <td>Indentasi</td>
+          <td>Kurung kurawal <code>{}</code></td>
+          <td>Kurung kurawal <code>{}</code></td>
+        </tr>
+        <tr>
+          <td>Titik Koma (<code>;</code>)</td>
+          <td>Tidak perlu</td>
+          <td>Tidak perlu</td>
+          <td>Opsional</td>
+          <td>Wajib</td>
+        </tr>
+        <tr>
+          <td>Eksekusi</td>
+          <td>Browser (JS), CLI (Py), Native (C), Wasm</td>
+          <td>Interpreter</td>
+          <td>Engine JS / Browser</td>
+          <td>Native Compiler</td>
+        </tr>
+        <tr>
+          <td>Ukuran Output Native</td>
+          <td class="hl">~66 KB (via C) / ~1,5 KB (Wasm)</td>
+          <td>Butuh runtime Python</td>
+          <td>Butuh runtime JS/Node</td>
+          <td>~16–70 KB</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="cta">
+    <span>Mau langsung coba menjalankan kode Niat tanpa install apa pun?</span>
+    <a href="./index.html">Buka Live Playground →</a>
+  </div>
+</main>
+
+<script>
+const LANGS = [
+  { id: "niat_id", label: "Niat (ID)", badge: "Bilingual · Tanpa ;", cls: "niat" },
+  { id: "niat_en", label: "Niat (EN)", badge: "Bilingual · Tanpa ;", cls: "niat" },
+  { id: "python", label: "Python", badge: "Indentasi", cls: "" },
+  { id: "js", label: "JavaScript", badge: "Kurung {}", cls: "" },
+  { id: "c", label: "C", badge: "Tipe Statis + ;", cls: "" },
+];
+
+const CASES = [
+  {
+    id: "fizzbuzz",
+    title: "FizzBuzz (1–15)",
+    items: {
+      niat_id: {
+        code: `i = 1
+selama i <= 15
+    jika i % 15 == 0
+        tampil "FizzBuzz"
+    lain jika i % 3 == 0
+        tampil "Fizz"
+    lain jika i % 5 == 0
+        tampil "Buzz"
+    lain
+        tampil i
+    selesai
+    i = i + 1
+selesai`,
+        note: "Blok ditutup jelas dengan 'selesai' — mudah dibaca pemula berbahasa Indonesia."
+      },
+      niat_en: {
+        code: `i = 1
+while i <= 15
+    if i % 15 == 0
+        print "FizzBuzz"
+    else if i % 3 == 0
+        print "Fizz"
+    else if i % 5 == 0
+        print "Buzz"
+    else
+        print i
+    end
+    i = i + 1
+end`,
+        note: "Kode yang sama bisa ditulis 100% dalam bahasa Inggris atau dicampur dengan ID."
+      },
+      python: {
+        code: `for i in range(1, 16):
+    if i % 15 == 0:
+        print("FizzBuzz")
+    elif i % 3 == 0:
+        print("Fizz")
+    elif i % 5 == 0:
+        print("Buzz")
+    else:
+        print(i)`,
+        note: "Sangat ringkas berkat range() dan struktur blok berbasis indentasi + titik dua (:)."
+      },
+      js: {
+        code: `for (let i = 1; i <= 15; i++) {
+  if (i % 15 === 0) {
+    console.log("FizzBuzz");
+  } else if (i % 3 === 0) {
+    console.log("Fizz");
+  } else if (i % 5 === 0) {
+    console.log("Buzz");
+  } else {
+    console.log(i);
+  }
+}`,
+        note: "Menggunakan kurung kurawal {}, perbandingan ketat ===, dan console.log()."
+      },
+      c: {
+        code: `#include <stdio.h>
+
+int main(void) {
+    for (int i = 1; i <= 15; i++) {
+        if (i % 15 == 0) printf("FizzBuzz\\n");
+        else if (i % 3 == 0) printf("Fizz\\n");
+        else if (i % 5 == 0) printf("Buzz\\n");
+        else printf("%d\\n", i);
+    }
+    return 0;
+}`,
+        note: "Cepat & kecil, tetapi butuh header, main(), deklarasi tipe, format %d, dan titik koma."
+      }
+    }
+  },
+  {
+    id: "piramida",
+    title: "Piramida Bintang",
+    items: {
+      niat_id: {
+        code: `tinggi = 5
+baris = 1
+selama baris <= tinggi
+    spasi = ""
+    s = 1
+    selama s <= tinggi - baris
+        spasi = spasi + " "
+        s = s + 1
+    selesai
+    bintang = ""
+    b = 1
+    selama b <= (baris * 2 - 1)
+        bintang = bintang + "*"
+        b = b + 1
+    selesai
+    tampil spasi + bintang
+    baris = baris + 1
+selesai`,
+        note: "Jalan mulus di Browser JS, CLI Python, maupun binary C (~66 KB) dengan output identik."
+      },
+      niat_en: {
+        code: `height = 5
+row = 1
+while row <= height
+    spaces = ""
+    s = 1
+    while s <= height - row
+        spaces = spaces + " "
+        s = s + 1
+    end
+    stars = ""
+    b = 1
+    while b <= (row * 2 - 1)
+        stars = stars + "*"
+        b = b + 1
+    end
+    print spaces + stars
+    row = row + 1
+end`,
+        note: "Perilaku & hasil eksekusi identik persis dengan versi Bahasa Indonesia."
+      },
+      python: {
+        code: `tinggi = 5
+for baris in range(1, tinggi + 1):
+    spasi = " " * (tinggi - baris)
+    bintang = "*" * (baris * 2 - 1)
+    print(spasi + bintang)`,
+        note: "Python mendukung perkalian string bawaan ('*' * n) sehingga jauh lebih singkat."
+      },
+      js: {
+        code: `const tinggi = 5;
+for (let baris = 1; baris <= tinggi; baris++) {
+  const spasi = " ".repeat(tinggi - baris);
+  const bintang = "*".repeat(baris * 2 - 1);
+  console.log(spasi + bintang);
+}`,
+        note: "JavaScript menyediakan method .repeat() untuk mengulang karakter dengan rapi."
+      },
+      c: {
+        code: `#include <stdio.h>
+
+int main(void) {
+    int tinggi = 5;
+    for (int baris = 1; baris <= tinggi; baris++) {
+        for (int s = 0; s < tinggi - baris; s++) putchar(' ');
+        for (int b = 0; b < baris * 2 - 1; b++) putchar('*');
+        putchar('\\n');
+    }
+    return 0;
+}`,
+        note: "Di C, karakter dicetak satu per satu memakai putchar() tanpa alokasi string."
+      }
+    }
+  },
+  {
+    id: "modul",
+    title: "Fungsi & Modul",
+    items: {
+      niat_id: {
+        code: `// file: matematika.nt
+tugas kuadrat(x)
+    kembali x * x
+selesai
+
+// file: utama.nt
+impor "matematika"
+tampil kuadrat(6)`,
+        note: "Niat v1.4 otomatis menambahkan ekstensi .nt dan mencari ke folder stdlib/."
+      },
+      niat_en: {
+        code: `// file: matematika.nt
+func square(x)
+    return x * x
+end
+
+// file: main.nt
+import "matematika"
+print square(6)`,
+        note: "Keyword 'impor' dan 'import' keduanya didukung penuh di Python, C AST, dan Browser."
+      },
+      python: {
+        code: `# file: matematika.py
+def kuadrat(x):
+    return x * x
+
+# file: utama.py
+from matematika import kuadrat
+print(kuadrat(6))`,
+        note: "Sistem modul Python berbasis namespace file dan import eksplisit."
+      },
+      js: {
+        code: `// file: matematika.js
+export function kuadrat(x) {
+  return x * x;
+}
+
+// file: utama.js
+import { kuadrat } from "./matematika.js";
+console.log(kuadrat(6));`,
+        note: "ES Module mewajibkan export/import eksplisit beserta path relatif dan ekstensi."
+      },
+      c: {
+        code: `// file: matematika.h
+int kuadrat(int x) { return x * x; }
+
+// file: utama.c
+#include <stdio.h>
+#include "matematika.h"
+
+int main(void) {
+    printf("%d\\n", kuadrat(6));
+    return 0;
+}`,
+        note: "Di C, kode dibagi melalui header file (.h) dengan direktif #include."
+      }
+    }
+  }
+];
+
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function highlight(code, lang) {
+  let html = escapeHtml(code);
+  const kws = {
+    niat_id: /\b(tampil|selama|jika|lain|selesai|tugas|kembali|impor)\b/g,
+    niat_en: /\b(print|while|if|else|end|func|return|import)\b/g,
+    python: /\b(for|in|range|if|elif|else|print|def|return|from|import)\b/g,
+    js: /\b(for|let|const|if|else|console|log|export|import|from|function|return)\b/g,
+    c: /\b(int|void|for|if|else|return|printf|putchar|include)\b/g
+  }[lang];
+
+  html = html.replace(/(\/\/.*$|#.*$)/gm, '<span class="cmt">$1</span>');
+  html = html.replace(/("(?:\\.|[^"\\])*"|'[^']*')/g, '<span class="str">$1</span>');
+  if (kws) html = html.replace(kws, '<span class="kw">$1</span>');
+  html = html.replace(/\b(\d+)\b/g, '<span class="num">$1</span>');
+  return html;
+}
+
+let activeCase = CASES[0].id;
+let activeLang = "niat_id";
+
+function render() {
+  const cc = document.getElementById("caseControls");
+  cc.innerHTML = CASES.map(c =>
+    `<button class="chip ${c.id === activeCase ? "active" : ""}" data-case="${c.id}">${c.title}</button>`
+  ).join("");
+  cc.querySelectorAll("button").forEach(btn => {
+    btn.onclick = () => { activeCase = btn.dataset.case; render(); };
+  });
+
+  const lt = document.getElementById("langTabs");
+  lt.innerHTML = LANGS.map(l =>
+    `<button class="tab ${l.id === activeLang ? "active" : ""}" data-lang="${l.id}">${l.label}</button>`
+  ).join("");
+  lt.querySelectorAll("button").forEach(btn => {
+    btn.onclick = () => { activeLang = btn.dataset.lang; render(); };
+  });
+
+  const cur = CASES.find(c => c.id === activeCase);
+  const grid = document.getElementById("cardsGrid");
+  grid.innerHTML = LANGS.map(l => {
+    const item = cur.items[l.id];
+    const span = l.id === "c" ? "span-2" : "";
+    return `
+      <section class="card ${l.id === activeLang ? "active" : ""} ${span}">
+        <div class="card-head">
+          <span>${l.label}</span>
+          <span class="badge ${l.cls}">${l.badge}</span>
+        </div>
+        <pre>${highlight(item.code, l.id)}</pre>
+        <div class="card-note">${item.note}</div>
+      </section>
+    `;
+  }).join("");
+}
+
+render();
+</script>
+</body>
+</html>
