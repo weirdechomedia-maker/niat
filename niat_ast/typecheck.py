@@ -1,0 +1,588 @@
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Set, Tuple
+from . import ast_nodes as A
+
+
+NUMERIC_TYPES = {"long", "double"}
+LIST_TYPES = {"list_empty", "list_double", "list_str"}
+
+STR_BUILTINS = {
+    "rapikan", "trim", "besar", "upper", "kecil", "lower",
+    "ganti", "replace", "baca", "read", "tanya", "input", "argumen",
+}
+LEN_BUILTINS = {"panjang", "len"}
+
+
+def join_scalar(t1: str, t2: str) -> str:
+    if t1 == "unknown":
+        return t2
+    if t2 == "unknown":
+        return t1
+    if t1 == t2:
+        return t1
+    if t1 in NUMERIC_TYPES and t2 in NUMERIC_TYPES:
+        return "double"
+    if "str" in (t1, t2):
+        return "str"
+    return t1
+
+
+@dataclass
+class FuncSig:
+    name: str
+    params: List[str]
+    param_types: Dict[str, str] = field(default_factory=dict)
+    ret_type: str = "double"
+    has_return: bool = False
+    body_has_float: bool = False
+    local_types: Dict[str, str] = field(default_factory=dict)
+    local_init_types: Dict[str, str] = field(default_factory=dict)
+    promoted_vars: Set[str] = field(default_factory=set)
+    summed_lists: Set[str] = field(default_factory=set)
+    called: bool = False
+
+
+@dataclass
+class TypeInfo:
+    global_types: Dict[str, str] = field(default_factory=dict)
+    global_init_types: Dict[str, str] = field(default_factory=dict)
+    global_promoted: Set[str] = field(default_factory=set)
+    global_summed_lists: Set[str] = field(default_factory=set)
+    funcs: Dict[str, FuncSig] = field(default_factory=dict)
+    foreach_elem_types: Dict[int, str] = field(default_factory=dict)
+
+
+def _subtree_has_float(stmts: List[object]) -> bool:
+    for node in stmts:
+        if isinstance(node, A.FloatLit):
+            return True
+        if isinstance(node, A.BinOp):
+            if node.op == "/" or _subtree_has_float([node.left, node.right]):
+                return True
+        elif isinstance(node, A.Assign):
+            if node.op == "/=" or _subtree_has_float([node.value]):
+                return True
+        elif isinstance(node, A.IndexAssign):
+            if node.op == "/=" or _subtree_has_float([node.index, node.value]):
+                return True
+        elif isinstance(node, A.UnaryOp):
+            if _subtree_has_float([node.operand]):
+                return True
+        elif isinstance(node, A.Call):
+            if _subtree_has_float(node.args):
+                return True
+        elif isinstance(node, A.Return):
+            if node.value is not None and _subtree_has_float([node.value]):
+                return True
+        elif isinstance(node, A.If):
+            conds = [node.cond] + [c for c, _ in node.elifs]
+            bodies = node.body + [s for _, b in node.elifs for s in b] + node.else_body
+            if _subtree_has_float(conds) or _subtree_has_float(bodies):
+                return True
+        elif isinstance(node, A.While):
+            if _subtree_has_float([node.cond]) or _subtree_has_float(node.body):
+                return True
+        elif isinstance(node, A.Repeat):
+            if _subtree_has_float([node.count]) or _subtree_has_float(node.body):
+                return True
+        elif isinstance(node, A.ForEach):
+            if _subtree_has_float([node.iterable]) or _subtree_has_float(node.body):
+                return True
+        elif isinstance(node, A.TryCatch):
+            if _subtree_has_float(node.try_body) or _subtree_has_float(node.catch_body):
+                return True
+        elif isinstance(node, A.Print):
+            if _subtree_has_float(node.args):
+                return True
+        elif isinstance(node, A.Save):
+            if _subtree_has_float([node.path, node.value]):
+                return True
+        elif isinstance(node, A.Append):
+            if _subtree_has_float([node.value, node.target]):
+                return True
+        elif isinstance(node, A.ExprStmt):
+            if _subtree_has_float([node.expr]):
+                return True
+        elif isinstance(node, A.ListLit):
+            if _subtree_has_float(node.items):
+                return True
+    return False
+
+
+def _subtree_has_return(stmts: List[object]) -> bool:
+    for node in stmts:
+        if isinstance(node, A.Return):
+            return node.value is not None
+        if isinstance(node, A.If):
+            if _subtree_has_return(node.body) or _subtree_has_return(node.else_body):
+                return True
+            if any(_subtree_has_return(b) for _, b in node.elifs):
+                return True
+        elif isinstance(node, (A.While, A.Repeat, A.ForEach)):
+            if _subtree_has_return(node.body):
+                return True
+        elif isinstance(node, A.TryCatch):
+            if _subtree_has_return(node.try_body) or _subtree_has_return(node.catch_body):
+                return True
+    return False
+
+
+def _collect_summed_lists(stmts: List[object], out: Set[str]):
+    for node in stmts:
+        if isinstance(node, A.SumList):
+            if isinstance(node.target, A.Var):
+                out.add(node.target.name)
+        elif isinstance(node, A.Assign):
+            _collect_summed_lists([node.value], out)
+        elif isinstance(node, A.IndexAssign):
+            _collect_summed_lists([node.target, node.index, node.value], out)
+        elif isinstance(node, A.BinOp):
+            _collect_summed_lists([node.left, node.right], out)
+        elif isinstance(node, A.UnaryOp):
+            _collect_summed_lists([node.operand], out)
+        elif isinstance(node, A.Call):
+            _collect_summed_lists(node.args, out)
+        elif isinstance(node, A.Index):
+            _collect_summed_lists([node.target, node.index], out)
+        elif isinstance(node, A.Print):
+            _collect_summed_lists(node.args, out)
+        elif isinstance(node, A.Save):
+            _collect_summed_lists([node.path, node.value], out)
+        elif isinstance(node, A.Append):
+            _collect_summed_lists([node.value, node.target], out)
+        elif isinstance(node, A.Return) and node.value is not None:
+            _collect_summed_lists([node.value], out)
+        elif isinstance(node, A.ExprStmt):
+            _collect_summed_lists([node.expr], out)
+        elif isinstance(node, A.If):
+            _collect_summed_lists([node.cond] + node.body + node.else_body, out)
+            for c, b in node.elifs:
+                _collect_summed_lists([c] + b, out)
+        elif isinstance(node, A.While):
+            _collect_summed_lists([node.cond] + node.body, out)
+        elif isinstance(node, A.Repeat):
+            _collect_summed_lists([node.count] + node.body, out)
+        elif isinstance(node, A.ForEach):
+            _collect_summed_lists([node.iterable] + node.body, out)
+        elif isinstance(node, A.TryCatch):
+            _collect_summed_lists(node.try_body + node.catch_body, out)
+
+
+def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> str:
+    if isinstance(expr, A.IntLit):
+        return "long"
+    if isinstance(expr, A.FloatLit):
+        return "double"
+    if isinstance(expr, A.StringLit):
+        return "str"
+    if isinstance(expr, A.BoolLit):
+        return "long"
+    if isinstance(expr, A.Var):
+        if expr.name == "jumlah_arg":
+            return "long"
+        return scope.get(expr.name, "unknown")
+    if isinstance(expr, A.SumList):
+        return "double"
+    if isinstance(expr, A.ListLit):
+        if not expr.items:
+            return "list_empty"
+        el_types = [_infer_expr_type(it, scope, funcs) for it in expr.items]
+        if all(t == "str" for t in el_types):
+            return "list_str"
+        return "list_double"
+    if isinstance(expr, A.DictLit):
+        return "dict"
+    if isinstance(expr, A.UnaryOp):
+        if expr.op == "not":
+            return "long"
+        return _infer_expr_type(expr.operand, scope, funcs)
+    if isinstance(expr, A.BinOp):
+        if expr.op in ("==", "!=", "<", "<=", ">", ">=", "and", "or"):
+            return "long"
+        if expr.op == "/":
+            return "double"
+        lt = _infer_expr_type(expr.left, scope, funcs)
+        rt = _infer_expr_type(expr.right, scope, funcs)
+        if expr.op == "+":
+            if lt == "str" or rt == "str":
+                return "str"
+            if lt == "double" or rt == "double":
+                return "double"
+            if lt == "unknown" or rt == "unknown":
+                return "unknown"
+            return "long"
+        if expr.op in ("-", "*", "%"):
+            if lt == "double" or rt == "double":
+                return "double"
+            if lt == "unknown" or rt == "unknown":
+                return "unknown"
+            return "long"
+    if isinstance(expr, A.Index):
+        tt = _infer_expr_type(expr.target, scope, funcs)
+        if tt == "dict":
+            return "str"
+        if tt == "list_str":
+            return "str"
+        if tt == "list_double":
+            return "double"
+        return "unknown"
+    if isinstance(expr, A.Call):
+        if expr.name in STR_BUILTINS:
+            return "str"
+        if expr.name in LEN_BUILTINS:
+            return "long"
+        sig = funcs.get(expr.name)
+        if sig and sig.has_return:
+            return sig.ret_type
+        return "unknown"
+    return "unknown"
+
+
+def _infer_param_str_usage(body: List[object], params: Set[str], str_params: Set[str]):
+    for node in body:
+        if isinstance(node, A.BinOp):
+            if node.op in ("==", "!=", "+"):
+                if isinstance(node.left, A.Var) and node.left.name in params and isinstance(node.right, A.StringLit):
+                    str_params.add(node.left.name)
+                if isinstance(node.right, A.Var) and node.right.name in params and isinstance(node.left, A.StringLit):
+                    str_params.add(node.right.name)
+            _infer_param_str_usage([node.left, node.right], params, str_params)
+        elif isinstance(node, A.Call):
+            if node.name in STR_BUILTINS and node.args and isinstance(node.args[0], A.Var) and node.args[0].name in params:
+                str_params.add(node.args[0].name)
+            _infer_param_str_usage(node.args, params, str_params)
+        elif isinstance(node, A.Assign):
+            _infer_param_str_usage([node.value], params, str_params)
+        elif isinstance(node, A.Return) and node.value is not None:
+            _infer_param_str_usage([node.value], params, str_params)
+        elif isinstance(node, A.If):
+            _infer_param_str_usage([node.cond] + node.body + node.else_body, params, str_params)
+            for c, b in node.elifs:
+                _infer_param_str_usage([c] + b, params, str_params)
+        elif isinstance(node, A.While):
+            _infer_param_str_usage([node.cond] + node.body, params, str_params)
+        elif isinstance(node, A.Repeat):
+            _infer_param_str_usage([node.count] + node.body, params, str_params)
+        elif isinstance(node, A.ForEach):
+            _infer_param_str_usage([node.iterable] + node.body, params, str_params)
+        elif isinstance(node, A.TryCatch):
+            _infer_param_str_usage(node.try_body + node.catch_body, params, str_params)
+        elif isinstance(node, A.Print):
+            _infer_param_str_usage(node.args, params, str_params)
+        elif isinstance(node, A.Save):
+            _infer_param_str_usage([node.path, node.value], params, str_params)
+        elif isinstance(node, A.Append):
+            _infer_param_str_usage([node.value, node.target], params, str_params)
+        elif isinstance(node, A.ExprStmt):
+            _infer_param_str_usage([node.expr], params, str_params)
+
+
+def analyze(program: A.Program) -> TypeInfo:
+    info = TypeInfo()
+    func_nodes: List[A.FuncDef] = []
+    main_stmts: List[object] = []
+
+    for stmt in program.body:
+        if isinstance(stmt, A.FuncDef):
+            func_nodes.append(stmt)
+            sig = FuncSig(
+                name=stmt.name,
+                params=list(stmt.params),
+                param_types={p: "unknown" for p in stmt.params},
+                ret_type="unknown",
+                has_return=_subtree_has_return(stmt.body),
+                body_has_float=_subtree_has_float(stmt.body),
+            )
+            str_ps: Set[str] = set()
+            _infer_param_str_usage(stmt.body, set(stmt.params), str_ps)
+            for p in str_ps:
+                sig.param_types[p] = "str"
+            _collect_summed_lists(stmt.body, sig.summed_lists)
+            info.funcs[stmt.name] = sig
+        else:
+            main_stmts.append(stmt)
+
+    _collect_summed_lists(main_stmts, info.global_summed_lists)
+
+    def scan_expr_calls(expr, scope: Dict[str, str], owner: Optional[FuncSig]) -> bool:
+        changed = False
+        if isinstance(expr, A.Call):
+            for arg in expr.args:
+                if scan_expr_calls(arg, scope, owner):
+                    changed = True
+            sig = info.funcs.get(expr.name)
+            if sig and len(expr.args) == len(sig.params):
+                is_self = owner is not None and owner.name == sig.name
+                if not is_self and not sig.called:
+                    sig.called = True
+                    changed = True
+                for pname, arg in zip(sig.params, expr.args):
+                    if is_self and isinstance(arg, A.Var) and arg.name == pname:
+                        continue
+                    at = _infer_expr_type(arg, scope, info.funcs)
+                    if at == "unknown":
+                        continue
+                    old = sig.param_types[pname]
+                    if at in LIST_TYPES:
+                        new = at if old == "unknown" else old
+                    else:
+                        new = join_scalar(old, at)
+                    if new != old:
+                        sig.param_types[pname] = new
+                        changed = True
+        elif isinstance(expr, A.BinOp):
+            if scan_expr_calls(expr.left, scope, owner):
+                changed = True
+            if scan_expr_calls(expr.right, scope, owner):
+                changed = True
+        elif isinstance(expr, A.UnaryOp):
+            if scan_expr_calls(expr.operand, scope, owner):
+                changed = True
+        elif isinstance(expr, A.Index):
+            if scan_expr_calls(expr.target, scope, owner):
+                changed = True
+            if scan_expr_calls(expr.index, scope, owner):
+                changed = True
+        elif isinstance(expr, A.ListLit):
+            for it in expr.items:
+                if scan_expr_calls(it, scope, owner):
+                    changed = True
+        elif isinstance(expr, A.DictLit):
+            for k, v in expr.pairs:
+                if scan_expr_calls(k, scope, owner):
+                    changed = True
+                if scan_expr_calls(v, scope, owner):
+                    changed = True
+        return changed
+
+    def scan_stmts(
+        stmts: List[object],
+        scope: Dict[str, str],
+        init_types: Dict[str, str],
+        promoted: Set[str],
+        summed_lists: Set[str],
+        owner: Optional[FuncSig],
+        params_set: Set[str],
+    ) -> bool:
+        changed = False
+        for node in stmts:
+            if isinstance(node, A.Assign):
+                if scan_expr_calls(node.value, scope, owner):
+                    changed = True
+                name = node.name
+                vt = _infer_expr_type(node.value, scope, info.funcs)
+                if node.op == "/=":
+                    old = scope.get(name, "unknown")
+                    if name not in init_types:
+                        init_types[name] = old if old != "unknown" else "double"
+                    if old != "double":
+                        if old == "long":
+                            promoted.add(name)
+                        scope[name] = "double"
+                        changed = True
+                elif node.op == "+=" and scope.get(name) == "str":
+                    pass
+                elif node.op in ("+=", "-=", "*="):
+                    old = scope.get(name, "unknown")
+                    if old == "str" or vt == "str":
+                        new = "str"
+                    else:
+                        new = join_scalar(old, vt)
+                    if name not in init_types and new != "unknown":
+                        init_types[name] = new
+                    if new != old:
+                        if init_types.get(name) == "long" and new == "double":
+                            promoted.add(name)
+                        scope[name] = new
+                        changed = True
+                else:
+                    if vt == "list_empty" and name in summed_lists:
+                        vt = "list_double"
+                    if name in params_set:
+                        continue
+                    old = scope.get(name, "unknown")
+                    if vt == "list_empty":
+                        if old == "unknown":
+                            scope[name] = "list_empty"
+                            changed = True
+                    elif vt in LIST_TYPES:
+                        new = "list_double" if name in summed_lists else vt
+                        if old != new:
+                            scope[name] = new
+                            changed = True
+                    elif vt == "dict":
+                        if old != "dict":
+                            scope[name] = "dict"
+                            changed = True
+                    elif vt != "unknown":
+                        if name not in init_types:
+                            init_types[name] = vt
+                            if old != vt:
+                                scope[name] = vt
+                                changed = True
+                        else:
+                            new = join_scalar(old, vt)
+                            if init_types[name] == "long" and new == "double" and name not in promoted:
+                                promoted.add(name)
+                                changed = True
+                            if new != old:
+                                scope[name] = new
+                                changed = True
+            elif isinstance(node, A.IndexAssign):
+                if scan_expr_calls(node.target, scope, owner):
+                    changed = True
+                if scan_expr_calls(node.index, scope, owner):
+                    changed = True
+                if scan_expr_calls(node.value, scope, owner):
+                    changed = True
+            elif isinstance(node, A.Append):
+                if scan_expr_calls(node.value, scope, owner):
+                    changed = True
+                if isinstance(node.target, A.Var):
+                    lname = node.target.name
+                    if lname in summed_lists:
+                        if scope.get(lname) != "list_double":
+                            scope[lname] = "list_double"
+                            changed = True
+                    elif scope.get(lname, "list_empty") == "list_empty":
+                        vt = _infer_expr_type(node.value, scope, info.funcs)
+                        if vt != "unknown":
+                            new_lt = "list_str" if vt == "str" else "list_double"
+                            if scope.get(lname) != new_lt:
+                                scope[lname] = new_lt
+                                changed = True
+            elif isinstance(node, A.Print):
+                for a in node.args:
+                    if scan_expr_calls(a, scope, owner):
+                        changed = True
+            elif isinstance(node, A.Save):
+                if scan_expr_calls(node.path, scope, owner):
+                    changed = True
+                if scan_expr_calls(node.value, scope, owner):
+                    changed = True
+            elif isinstance(node, A.Exec):
+                if scan_expr_calls(node.cmd, scope, owner):
+                    changed = True
+            elif isinstance(node, A.Return) and node.value is not None:
+                if scan_expr_calls(node.value, scope, owner):
+                    changed = True
+                if owner is not None:
+                    rt = _infer_expr_type(node.value, scope, info.funcs)
+                    if rt != "unknown":
+                        new_r = join_scalar(owner.ret_type, rt)
+                        if new_r != owner.ret_type:
+                            owner.ret_type = new_r
+                            changed = True
+            elif isinstance(node, A.ExprStmt):
+                if scan_expr_calls(node.expr, scope, owner):
+                    changed = True
+            elif isinstance(node, A.If):
+                if scan_expr_calls(node.cond, scope, owner):
+                    changed = True
+                if scan_stmts(node.body, scope, init_types, promoted, summed_lists, owner, params_set):
+                    changed = True
+                for ec, eb in node.elifs:
+                    if scan_expr_calls(ec, scope, owner):
+                        changed = True
+                    if scan_stmts(eb, scope, init_types, promoted, summed_lists, owner, params_set):
+                        changed = True
+                if scan_stmts(node.else_body, scope, init_types, promoted, summed_lists, owner, params_set):
+                    changed = True
+            elif isinstance(node, A.While):
+                if scan_expr_calls(node.cond, scope, owner):
+                    changed = True
+                if scan_stmts(node.body, scope, init_types, promoted, summed_lists, owner, params_set):
+                    changed = True
+            elif isinstance(node, A.Repeat):
+                if scan_expr_calls(node.count, scope, owner):
+                    changed = True
+                if scan_stmts(node.body, scope, init_types, promoted, summed_lists, owner, params_set):
+                    changed = True
+            elif isinstance(node, A.ForEach):
+                if scan_expr_calls(node.iterable, scope, owner):
+                    changed = True
+                it_t = _infer_expr_type(node.iterable, scope, info.funcs)
+                elem_t = "str" if it_t == "list_str" else ("double" if it_t == "list_double" else "unknown")
+                if elem_t != "unknown" and info.foreach_elem_types.get(id(node)) != elem_t:
+                    info.foreach_elem_types[id(node)] = elem_t
+                    changed = True
+                loop_scope = dict(scope)
+                if elem_t != "unknown":
+                    loop_scope[node.var] = elem_t
+                loop_inits = dict(init_types)
+                loop_inits[node.var] = elem_t
+                before_keys = set(loop_scope.keys())
+                if scan_stmts(node.body, loop_scope, loop_inits, promoted, summed_lists, owner, params_set | {node.var}):
+                    changed = True
+                for k, v in loop_scope.items():
+                    if k == node.var:
+                        continue
+                    if k not in before_keys or scope.get(k) != v:
+                        scope[k] = v
+                        if k in loop_inits and k not in init_types:
+                            init_types[k] = loop_inits[k]
+                        changed = True
+            elif isinstance(node, A.TryCatch):
+                if scan_stmts(node.try_body, scope, init_types, promoted, summed_lists, owner, params_set):
+                    changed = True
+                if scan_stmts(node.catch_body, scope, init_types, promoted, summed_lists, owner, params_set):
+                    changed = True
+        return changed
+
+    # Fixed-point iteration until types converge
+    for _ in range(10):
+        changed = scan_stmts(
+            main_stmts,
+            info.global_types,
+            info.global_init_types,
+            info.global_promoted,
+            info.global_summed_lists,
+            None,
+            set(),
+        )
+        for fn in func_nodes:
+            sig = info.funcs[fn.name]
+            for p in sig.params:
+                if sig.param_types[p] != "unknown":
+                    sig.local_types[p] = sig.param_types[p]
+            if scan_stmts(
+                fn.body,
+                sig.local_types,
+                sig.local_init_types,
+                sig.promoted_vars,
+                sig.summed_lists,
+                sig,
+                set(sig.params),
+            ):
+                changed = True
+        if not changed:
+            break
+
+    # Finalize unresolved types
+    for k, v in list(info.global_types.items()):
+        if v == "unknown":
+            info.global_types[k] = "long"
+        elif v == "list_empty":
+            info.global_types[k] = "list_double"
+
+    for fn in func_nodes:
+        sig = info.funcs[fn.name]
+        for p in sig.params:
+            if sig.param_types[p] == "unknown":
+                sig.param_types[p] = "double"
+            sig.local_types[p] = sig.param_types[p]
+        for k, v in list(sig.local_types.items()):
+            if v == "unknown":
+                sig.local_types[k] = "long"
+            elif v == "list_empty":
+                sig.local_types[k] = "list_double"
+        if sig.has_return and sig.ret_type == "unknown":
+            sig.ret_type = "double" if sig.body_has_float else "long"
+
+    # Second pass refresh for any functions that just had unknown params defaulted to double
+    for fn in func_nodes:
+        sig = info.funcs[fn.name]
+        if sig.has_return and sig.ret_type == "long" and any(sig.param_types[p] == "double" for p in sig.params):
+            sig.ret_type = "double"
+
+    return info

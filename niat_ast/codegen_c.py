@@ -1,0 +1,637 @@
+import ast
+import os
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
+from . import ast_nodes as A
+from .parser import parse
+from .typecheck import TypeInfo, analyze, _infer_expr_type, STR_BUILTINS, LEN_BUILTINS
+
+NIAT_PY_PATH = Path(__file__).resolve().parent.parent / "niat.py"
+
+
+def load_c_runtime() -> str:
+    src = NIAT_PY_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name) and t.id == "C_RUNTIME":
+                    return ast.literal_eval(node.value)
+    raise RuntimeError("C_RUNTIME tidak ditemukan di /opt/niat/niat.py")
+
+
+def load_source_with_imports(file_nt: str, visited: Optional[Set[str]] = None) -> str:
+    if visited is None:
+        visited = set()
+    real = os.path.abspath(file_nt)
+    if real in visited:
+        return ""
+    visited.add(real)
+    base_dir = os.path.dirname(real)
+    lines = Path(real).read_text(encoding="utf-8").splitlines()
+    out = []
+    for ln in lines:
+        m = re.match(r'^\s*(?:impor|import)\s+"([^"]+)"\s*$', ln)
+        if m:
+            inc = os.path.join(base_dir, m.group(1))
+            out.append(load_source_with_imports(inc, visited))
+        else:
+            out.append(ln)
+    return "\n".join(out) + "\n"
+
+
+def c_escape(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+        .replace("\r", "\\r")
+    )
+
+
+def c_type_for(t: str) -> str:
+    if t == "str":
+        return "char*"
+    if t == "double":
+        return "double"
+    if t == "dict":
+        return "NiatDict"
+    if t == "list_str":
+        return "char**"
+    if t == "list_double":
+        return "double*"
+    return "long"
+
+
+def _walk_vars_in_expr(expr, out: Set[str]):
+    if isinstance(expr, A.Var):
+        out.add(expr.name)
+    elif isinstance(expr, A.BinOp):
+        _walk_vars_in_expr(expr.left, out)
+        _walk_vars_in_expr(expr.right, out)
+    elif isinstance(expr, A.UnaryOp):
+        _walk_vars_in_expr(expr.operand, out)
+    elif isinstance(expr, A.Index):
+        _walk_vars_in_expr(expr.target, out)
+        _walk_vars_in_expr(expr.index, out)
+    elif isinstance(expr, A.Call):
+        for a in expr.args:
+            _walk_vars_in_expr(a, out)
+    elif isinstance(expr, A.SumList):
+        _walk_vars_in_expr(expr.target, out)
+    elif isinstance(expr, A.ListLit):
+        for it in expr.items:
+            _walk_vars_in_expr(it, out)
+
+
+def _has_unsafe_fast_loop_node(stmts: List[object]) -> bool:
+    for node in stmts:
+        if isinstance(node, (A.FuncDef, A.TryCatch, A.Return, A.Print, A.Save, A.Append, A.Exec, A.Call, A.StringLit, A.FloatLit)):
+            return True
+        if isinstance(node, A.BinOp):
+            if node.op == "/" or _has_unsafe_fast_loop_node([node.left, node.right]):
+                return True
+        elif isinstance(node, A.Assign):
+            if node.op == "/=" or _has_unsafe_fast_loop_node([node.value]):
+                return True
+        elif isinstance(node, A.IndexAssign):
+            return True
+        elif isinstance(node, A.UnaryOp):
+            if _has_unsafe_fast_loop_node([node.operand]):
+                return True
+        elif isinstance(node, A.If):
+            if _has_unsafe_fast_loop_node([node.cond] + node.body + node.else_body):
+                return True
+            if any(_has_unsafe_fast_loop_node([c] + b) for c, b in node.elifs):
+                return True
+        elif isinstance(node, A.While):
+            if _has_unsafe_fast_loop_node([node.cond] + node.body):
+                return True
+        elif isinstance(node, A.Repeat):
+            if _has_unsafe_fast_loop_node([node.count] + node.body):
+                return True
+        elif isinstance(node, A.ForEach):
+            return True
+        elif isinstance(node, A.ExprStmt):
+            if _has_unsafe_fast_loop_node([node.expr]):
+                return True
+    return False
+
+
+def _collect_loop_info(stmts: List[object], assigned: Set[str], used_in_mod: Set[str], in_mod: bool = False):
+    for node in stmts:
+        if isinstance(node, A.Assign):
+            assigned.add(node.name)
+            _collect_loop_info([node.value], assigned, used_in_mod, in_mod)
+        elif isinstance(node, A.BinOp):
+            next_mod = in_mod or (node.op == "%")
+            _collect_loop_info([node.left, node.right], assigned, used_in_mod, next_mod)
+        elif isinstance(node, A.UnaryOp):
+            _collect_loop_info([node.operand], assigned, used_in_mod, in_mod)
+        elif isinstance(node, A.Var):
+            if in_mod:
+                used_in_mod.add(node.name)
+        elif isinstance(node, A.If):
+            _collect_loop_info([node.cond] + node.body + node.else_body, assigned, used_in_mod, in_mod)
+            for c, b in node.elifs:
+                _collect_loop_info([c] + b, assigned, used_in_mod, in_mod)
+        elif isinstance(node, A.While):
+            _collect_loop_info([node.cond] + node.body, assigned, used_in_mod, in_mod)
+        elif isinstance(node, A.Repeat):
+            _collect_loop_info([node.count] + node.body, assigned, used_in_mod, in_mod)
+        elif isinstance(node, A.ExprStmt):
+            _collect_loop_info([node.expr], assigned, used_in_mod, in_mod)
+
+
+class CCodeGen:
+    def __init__(self, program: A.Program, info: TypeInfo):
+        self.program = program
+        self.info = info
+        self.tmp_id = 0
+
+    def next_id(self, prefix: str) -> str:
+        self.tmp_id += 1
+        return f"_{prefix}_{self.tmp_id}"
+
+    def generate(self) -> str:
+        runtime = load_c_runtime()
+        func_chunks: List[str] = []
+        main_stmts: List[object] = []
+        func_protos: List[str] = []
+
+        for stmt in self.program.body:
+            if isinstance(stmt, A.FuncDef):
+                sig = self.info.funcs[stmt.name]
+                ret_c = c_type_for(sig.ret_type) if sig.has_return else "void"
+                psig = ", ".join(f"{c_type_for(sig.param_types[p])} {p}" for p in sig.params)
+                func_protos.append(f"static {ret_c} {stmt.name}({psig});")
+            else:
+                main_stmts.append(stmt)
+
+        for stmt in self.program.body:
+            if isinstance(stmt, A.FuncDef):
+                sig = self.info.funcs[stmt.name]
+                ret_c = c_type_for(sig.ret_type) if sig.has_return else "void"
+                psig = ", ".join(f"{c_type_for(sig.param_types[p])} {p}" for p in sig.params)
+                body_lines: List[str] = []
+                hoisted = self._emit_hoist_decls(sig.local_types, set(sig.params), "    ")
+                body_lines.extend(hoisted)
+                self._emit_block(
+                    stmt.body,
+                    body_lines,
+                    dict(sig.local_types),
+                    sig.promoted_vars,
+                    {},
+                    "    ",
+                    sig.ret_type if sig.has_return else "void",
+                )
+                func_chunks.append(f"static {ret_c} {stmt.name}({psig}) {{\n" + "\n".join(body_lines) + "\n}\n")
+
+        main_lines: List[str] = [
+            "    _niat_argc = argc;",
+            "    _niat_argv = argv;",
+        ]
+        main_lines.extend(self._emit_hoist_decls(self.info.global_types, set(), "    "))
+        self._emit_block(
+            main_stmts,
+            main_lines,
+            dict(self.info.global_types),
+            self.info.global_promoted,
+            {},
+            "    ",
+            "void",
+        )
+        main_lines.append("    return 0;")
+
+        parts = [runtime]
+        if func_protos:
+            parts.append("\n".join(func_protos) + "\n")
+        if func_chunks:
+            parts.append("\n".join(func_chunks))
+        parts.append("int main(int argc, char** argv) {\n" + "\n".join(main_lines) + "\n}\n")
+        return "\n".join(parts)
+
+    def _emit_hoist_decls(self, scope: Dict[str, str], exclude: Set[str], indent: str) -> List[str]:
+        out = []
+        for name in sorted(scope.keys()):
+            if name in exclude:
+                continue
+            t = scope[name]
+            if t == "str":
+                out.append(f'{indent}char* {name} = "";')
+            elif t == "double":
+                out.append(f"{indent}double {name} = 0.0;")
+            elif t == "long":
+                out.append(f"{indent}long {name} = 0;")
+            elif t == "dict":
+                out.append(f"{indent}NiatDict {name} = niat_dict_new();")
+            elif t == "list_double":
+                out.append(f"{indent}double* {name} = NULL; long {name}_len = 0; long {name}_cap = 0;")
+            elif t == "list_str":
+                out.append(f"{indent}char** {name} = NULL; long {name}_len = 0; long {name}_cap = 0;")
+        return out
+
+    def _expr_type(self, expr, scope: Dict[str, str], rename: Dict[str, str]) -> str:
+        if isinstance(expr, A.Var) and expr.name in rename:
+            return "long"
+        return _infer_expr_type(expr, scope, self.info.funcs)
+
+    def _fmt_to_printf(
+        self, teks: str, scope: Dict[str, str], promoted: Set[str], rename: Dict[str, str]
+    ) -> Tuple[str, List[str]]:
+        fmt_parts: List[str] = []
+        args: List[str] = []
+        pos = 0
+        for m in re.finditer(r"\{(\w+)\}", teks):
+            chunk = c_escape(teks[pos:m.start()]).replace("%", "%%")
+            fmt_parts.append(chunk)
+            v = m.group(1)
+            if v in rename:
+                fmt_parts.append("%ld")
+                args.append(rename[v])
+            else:
+                t = scope.get(v, "long")
+                if t == "double" and v in promoted:
+                    fmt_parts.append("%s")
+                    args.append(f"niat_str_auto({v})")
+                elif t == "str":
+                    fmt_parts.append("%s")
+                    args.append(v)
+                elif t == "double":
+                    fmt_parts.append("%.2f")
+                    args.append(v)
+                else:
+                    fmt_parts.append("%ld")
+                    args.append(v)
+            pos = m.end()
+        fmt_parts.append(c_escape(teks[pos:]).replace("%", "%%"))
+        return "".join(fmt_parts), args
+
+    def _emit_to_str(self, expr, scope: Dict[str, str], promoted: Set[str], rename: Dict[str, str]) -> str:
+        t = self._expr_type(expr, scope, rename)
+        ce = self._emit_expr(expr, scope, promoted, rename)
+        if t == "str":
+            return ce
+        if t == "double":
+            if isinstance(expr, A.Var) and expr.name in promoted and expr.name not in rename:
+                return f"niat_str_auto({ce})"
+            return f"niat_str_double({ce})"
+        return f"niat_str_long((long)({ce}))"
+
+    def _emit_expr(self, expr, scope: Dict[str, str], promoted: Set[str], rename: Dict[str, str]) -> str:
+        if isinstance(expr, A.IntLit):
+            return str(expr.value)
+        if isinstance(expr, A.FloatLit):
+            return expr.raw or repr(expr.value)
+        if isinstance(expr, A.BoolLit):
+            return "1" if expr.value else "0"
+        if isinstance(expr, A.StringLit):
+            return f'"{c_escape(expr.value)}"'
+        if isinstance(expr, A.Var):
+            if expr.name in rename:
+                return rename[expr.name]
+            if expr.name == "jumlah_arg":
+                return "niat_jumlah_arg()"
+            return expr.name
+        if isinstance(expr, A.SumList):
+            if isinstance(expr.target, A.Var):
+                nm = expr.target.name
+                return f"niat_jumlah_list({nm}, {nm}_len)"
+            raise RuntimeError("jumlah dari hanya mendukung nama variabel list")
+        if isinstance(expr, A.UnaryOp):
+            oe = self._emit_expr(expr.operand, scope, promoted, rename)
+            if expr.op == "not":
+                if self._expr_type(expr.operand, scope, rename) == "str":
+                    return f"(!(({oe}) && ({oe})[0]))"
+                return f"(!({oe}))"
+            return f"({expr.op}({oe}))"
+        if isinstance(expr, A.BinOp):
+            lt = self._expr_type(expr.left, scope, rename)
+            rt = self._expr_type(expr.right, scope, rename)
+            if expr.op == "and":
+                le = self._emit_expr(expr.left, scope, promoted, rename)
+                re_ = self._emit_expr(expr.right, scope, promoted, rename)
+                return f"(({le}) && ({re_}))"
+            if expr.op == "or":
+                le = self._emit_expr(expr.left, scope, promoted, rename)
+                re_ = self._emit_expr(expr.right, scope, promoted, rename)
+                return f"(({le}) || ({re_}))"
+            if expr.op in ("==", "!=", "<", "<=", ">", ">=") and (lt == "str" or rt == "str"):
+                le = self._emit_to_str(expr.left, scope, promoted, rename)
+                re_ = self._emit_to_str(expr.right, scope, promoted, rename)
+                return f"(strcmp({le}, {re_}) {expr.op} 0)"
+            if expr.op == "+" and (lt == "str" or rt == "str"):
+                le = self._emit_to_str(expr.left, scope, promoted, rename)
+                re_ = self._emit_to_str(expr.right, scope, promoted, rename)
+                return f"niat_concat_ss({le}, {re_})"
+            le = self._emit_expr(expr.left, scope, promoted, rename)
+            re_ = self._emit_expr(expr.right, scope, promoted, rename)
+            if expr.op == "/":
+                return f"((double)({le}) / (double)({re_}))"
+            if expr.op == "%":
+                if lt == "double" or rt == "double":
+                    return f"niat_fmod((double)({le}), (double)({re_}))"
+                return f"(((long)({le})) % ((long)({re_})))"
+            return f"(({le}) {expr.op} ({re_}))"
+        if isinstance(expr, A.Index):
+            tt = self._expr_type(expr.target, scope, rename)
+            te = self._emit_expr(expr.target, scope, promoted, rename)
+            ie = self._emit_expr(expr.index, scope, promoted, rename)
+            if tt == "dict":
+                return f"niat_dict_get_str(&{te}, {ie})"
+            return f"{te}[(long)({ie})]"
+        if isinstance(expr, A.Call):
+            nm = expr.name
+            a = expr.args
+            if nm == "argumen":
+                return f"niat_arg((long)({self._emit_expr(a[0], scope, promoted, rename)}))"
+            if nm in ("rapikan", "trim"):
+                return f"niat_str_trim({self._emit_to_str(a[0], scope, promoted, rename)})"
+            if nm in ("besar", "upper"):
+                return f"niat_str_upper({self._emit_to_str(a[0], scope, promoted, rename)})"
+            if nm in ("kecil", "lower"):
+                return f"niat_str_lower({self._emit_to_str(a[0], scope, promoted, rename)})"
+            if nm in ("ganti", "replace"):
+                s0 = self._emit_to_str(a[0], scope, promoted, rename)
+                s1 = self._emit_to_str(a[1], scope, promoted, rename)
+                s2 = self._emit_to_str(a[2], scope, promoted, rename)
+                return f"niat_str_replace({s0}, {s1}, {s2})"
+            if nm in ("baca", "read"):
+                return f"niat_baca({self._emit_to_str(a[0], scope, promoted, rename)})"
+            if nm in ("tanya", "input"):
+                return f"niat_tanya({self._emit_to_str(a[0], scope, promoted, rename)})"
+            if nm in LEN_BUILTINS:
+                if a and isinstance(a[0], A.Var) and scope.get(a[0].name) in ("list_double", "list_str", "list_empty"):
+                    return f"{a[0].name}_len"
+                return f"niat_jumlah({self._emit_to_str(a[0], scope, promoted, rename)})"
+            c_args = ", ".join(self._emit_expr(arg, scope, promoted, rename) for arg in a)
+            return f"{nm}({c_args})"
+        raise RuntimeError(f"Ekspresi belum didukung oleh AST codegen: {type(expr).__name__}")
+
+    def _detect_fast_loop(
+        self, node: A.While, scope: Dict[str, str], promoted: Set[str], rename: Dict[str, str]
+    ) -> Tuple[List[str], List[str]]:
+        if rename or _has_unsafe_fast_loop_node(node.body):
+            return [], []
+        cond_vars: Set[str] = set()
+        _walk_vars_in_expr(node.cond, cond_vars)
+        assigned: Set[str] = set()
+        used_in_mod: Set[str] = set()
+        _collect_loop_info(node.body, assigned, used_in_mod)
+
+        inv_vars = []
+        for v in sorted(scope.keys()):
+            if scope[v] != "double" or len(inv_vars) >= 4:
+                continue
+            if v in cond_vars or v in assigned:
+                continue
+            if v in used_in_mod:
+                inv_vars.append(v)
+
+        if not inv_vars:
+            return [], []
+
+        fast_accs = []
+        for v in sorted(scope.keys()):
+            if scope[v] != "double" or v not in promoted or v in inv_vars or v in cond_vars or len(fast_accs) >= 2:
+                continue
+            ok = True
+            saw = False
+            for st in node.body:
+                if isinstance(st, A.Assign) and st.name == v:
+                    if st.op != "=" or not isinstance(st.value, A.BinOp) or st.value.op != "%":
+                        ok = False
+                        break
+                    rhs_vars: Set[str] = set()
+                    _walk_vars_in_expr(st.value, rhs_vars)
+                    if any(tok != v and tok not in inv_vars and scope.get(tok) != "long" for tok in rhs_vars):
+                        ok = False
+                        break
+                    saw = True
+                elif isinstance(st, A.Assign):
+                    rv: Set[str] = set()
+                    _walk_vars_in_expr(st.value, rv)
+                    if v in rv:
+                        ok = False
+                        break
+            if ok and saw:
+                fast_accs.append(v)
+
+        return inv_vars, fast_accs
+
+    def _emit_block(
+        self,
+        stmts: List[object],
+        out: List[str],
+        scope: Dict[str, str],
+        promoted: Set[str],
+        rename: Dict[str, str],
+        indent: str,
+        ret_type: str,
+    ):
+        for node in stmts:
+            if isinstance(node, A.Assign):
+                name = node.name
+                lhs = rename.get(name, name)
+                t = "long" if name in rename else scope.get(name, "long")
+                if isinstance(node.value, A.ListLit) and node.op == "=":
+                    out.append(f"{indent}{name} = NULL; {name}_len = 0; {name}_cap = 0;")
+                    for it in node.value.items:
+                        if t == "list_str":
+                            out.append(
+                                f"{indent}niat_str_list_push(&{name}, &{name}_len, &{name}_cap, {self._emit_to_str(it, scope, promoted, rename)});"
+                            )
+                        else:
+                            ve = self._emit_expr(it, scope, promoted, rename)
+                            if self._expr_type(it, scope, rename) == "str":
+                                ve = f"niat_str_to_double({ve})"
+                            out.append(f"{indent}niat_list_push(&{name}, &{name}_len, &{name}_cap, (double)({ve}));")
+                elif isinstance(node.value, A.DictLit) and node.op == "=":
+                    out.append(f"{indent}{name} = niat_dict_new();")
+                    for k, v in node.value.pairs:
+                        ke = self._emit_to_str(k, scope, promoted, rename)
+                        vt = self._expr_type(v, scope, rename)
+                        if vt == "str":
+                            out.append(f"{indent}niat_dict_set_str(&{name}, {ke}, {self._emit_expr(v, scope, promoted, rename)});")
+                        else:
+                            out.append(f"{indent}niat_dict_set_num(&{name}, {ke}, (double)({self._emit_expr(v, scope, promoted, rename)}));")
+                elif node.op == "+=" and t == "str":
+                    out.append(f"{indent}{lhs} = niat_concat_ss({lhs}, {self._emit_to_str(node.value, scope, promoted, rename)});")
+                elif node.op == "/=":
+                    out.append(f"{indent}{lhs} = ((double)({lhs}) / (double)({self._emit_expr(node.value, scope, promoted, rename)}));")
+                else:
+                    ve = self._emit_expr(node.value, scope, promoted, rename)
+                    out.append(f"{indent}{lhs} {node.op} {ve};")
+
+            elif isinstance(node, A.IndexAssign):
+                tt = self._expr_type(node.target, scope, rename)
+                te = self._emit_expr(node.target, scope, promoted, rename)
+                ie = self._emit_expr(node.index, scope, promoted, rename)
+                ve = self._emit_expr(node.value, scope, promoted, rename)
+                if tt == "dict":
+                    if self._expr_type(node.value, scope, rename) == "str":
+                        out.append(f"{indent}niat_dict_set_str(&{te}, {ie}, {ve});")
+                    else:
+                        out.append(f"{indent}niat_dict_set_num(&{te}, {ie}, (double)({ve}));")
+                else:
+                    out.append(f"{indent}{te}[(long)({ie})] {node.op} {ve};")
+
+            elif isinstance(node, A.Append):
+                if isinstance(node.target, A.Var):
+                    lname = node.target.name
+                    lt = scope.get(lname, "list_double")
+                    if lt == "list_str":
+                        ve = self._emit_to_str(node.value, scope, promoted, rename)
+                        out.append(f"{indent}niat_str_list_push(&{lname}, &{lname}_len, &{lname}_cap, {ve});")
+                    else:
+                        ve = self._emit_expr(node.value, scope, promoted, rename)
+                        if self._expr_type(node.value, scope, rename) == "str":
+                            ve = f"niat_str_to_double({ve})"
+                        out.append(f"{indent}niat_list_push(&{lname}, &{lname}_len, &{lname}_cap, (double)({ve}));")
+
+            elif isinstance(node, A.Print):
+                if not node.args:
+                    out.append(f'{indent}puts("");')
+                elif len(node.args) == 1 and isinstance(node.args[0], A.StringLit) and re.search(r"\{\w+\}", node.args[0].value):
+                    fmt, args = self._fmt_to_printf(node.args[0].value, scope, promoted, rename)
+                    if args:
+                        out.append(f'{indent}printf("{fmt}\\n", {", ".join(args)});')
+                    else:
+                        out.append(f'{indent}printf("{fmt}\\n");')
+                else:
+                    fmts = []
+                    args = []
+                    for arg in node.args:
+                        t = self._expr_type(arg, scope, rename)
+                        ce = self._emit_expr(arg, scope, promoted, rename)
+                        if t == "str":
+                            fmts.append("%s")
+                            args.append(ce)
+                        elif t == "double":
+                            if isinstance(arg, A.Var) and arg.name in promoted and arg.name not in rename:
+                                fmts.append("%s")
+                                args.append(f"niat_str_auto({ce})")
+                            else:
+                                fmts.append("%.2f")
+                                args.append(f"(double)({ce})")
+                        else:
+                            fmts.append("%ld")
+                            args.append(f"(long)({ce})")
+                    out.append(f'{indent}printf("{" ".join(fmts)}\\n", {", ".join(args)});')
+
+            elif isinstance(node, A.Save):
+                pe = self._emit_to_str(node.path, scope, promoted, rename)
+                if isinstance(node.value, A.StringLit) and re.search(r"\{\w+\}", node.value.value):
+                    buf = self.next_id("sb")
+                    fmt, args = self._fmt_to_printf(node.value.value, scope, promoted, rename)
+                    out.append(f"{indent}{{")
+                    out.append(f"{indent}    char {buf}[4096];")
+                    out.append(f'{indent}    snprintf({buf}, sizeof({buf}), "{fmt}", {", ".join(args)});')
+                    out.append(f"{indent}    niat_simpan({pe}, {buf});")
+                    out.append(f"{indent}}}")
+                else:
+                    ve = self._emit_to_str(node.value, scope, promoted, rename)
+                    out.append(f"{indent}niat_simpan({pe}, {ve});")
+
+            elif isinstance(node, A.Exec):
+                out.append(f"{indent}niat_exec_cmd({self._emit_to_str(node.cmd, scope, promoted, rename)});")
+
+            elif isinstance(node, A.Return):
+                if node.value is None:
+                    out.append(f"{indent}return;")
+                elif ret_type == "str":
+                    out.append(f"{indent}return {self._emit_to_str(node.value, scope, promoted, rename)};")
+                elif ret_type == "double":
+                    out.append(f"{indent}return (double)({self._emit_expr(node.value, scope, promoted, rename)});")
+                else:
+                    out.append(f"{indent}return (long)({self._emit_expr(node.value, scope, promoted, rename)});")
+
+            elif isinstance(node, A.If):
+                out.append(f"{indent}if ({self._emit_expr(node.cond, scope, promoted, rename)}) {{")
+                self._emit_block(node.body, out, scope, promoted, rename, indent + "    ", ret_type)
+                for ec, eb in node.elifs:
+                    out.append(f"{indent}}} else if ({self._emit_expr(ec, scope, promoted, rename)}) {{")
+                    self._emit_block(eb, out, scope, promoted, rename, indent + "    ", ret_type)
+                if node.else_body:
+                    out.append(f"{indent}}} else {{")
+                    self._emit_block(node.else_body, out, scope, promoted, rename, indent + "    ", ret_type)
+                out.append(f"{indent}}}")
+
+            elif isinstance(node, A.While):
+                inv_vars, fast_accs = self._detect_fast_loop(node, scope, promoted, rename)
+                cond_c = self._emit_expr(node.cond, scope, promoted, rename)
+                if inv_vars:
+                    all_chk = inv_vars + fast_accs
+                    chk_expr = " && ".join(
+                        f"({v} >= -9007199254740992.0 && {v} <= 9007199254740992.0 && {v} == (double)(long){v})"
+                        for v in all_chk
+                    )
+                    out.append(f"{indent}if ({chk_expr}) {{")
+                    fast_ren = dict(rename)
+                    fast_scope = dict(scope)
+                    for v in all_chk:
+                        lv = f"_li_{v}"
+                        out.append(f"{indent}    long {lv} = (long){v};")
+                        fast_ren[v] = lv
+                        fast_scope[v] = "long"
+                    out.append(f"{indent}    while ({cond_c}) {{")
+                    self._emit_block(node.body, out, fast_scope, promoted, fast_ren, indent + "        ", ret_type)
+                    out.append(f"{indent}    }}")
+                    for v in fast_accs:
+                        out.append(f"{indent}    {v} = (double)_li_{v};")
+                    out.append(f"{indent}}} else {{")
+                    out.append(f"{indent}    while ({cond_c}) {{")
+                    self._emit_block(node.body, out, scope, promoted, rename, indent + "        ", ret_type)
+                    out.append(f"{indent}    }}")
+                    out.append(f"{indent}}}")
+                else:
+                    out.append(f"{indent}while ({cond_c}) {{")
+                    self._emit_block(node.body, out, scope, promoted, rename, indent + "    ", ret_type)
+                    out.append(f"{indent}}}")
+
+            elif isinstance(node, A.Repeat):
+                ri = self.next_id("rp")
+                ce = self._emit_expr(node.count, scope, promoted, rename)
+                out.append(f"{indent}for (long {ri} = 0; {ri} < (long)({ce}); {ri}++) {{")
+                self._emit_block(node.body, out, scope, promoted, rename, indent + "    ", ret_type)
+                out.append(f"{indent}}}")
+
+            elif isinstance(node, A.ForEach):
+                if isinstance(node.iterable, A.Var):
+                    lname = node.iterable.name
+                    lt = scope.get(lname, "list_double")
+                    fi = self.next_id("fi")
+                    elem_t = "str" if lt == "list_str" else "double"
+                    elem_c = "char*" if elem_t == "str" else "double"
+                    out.append(f"{indent}for (long {fi} = 0; {fi} < {lname}_len; {fi}++) {{")
+                    out.append(f"{indent}    {elem_c} {node.var} = {lname}[{fi}];")
+                    loop_scope = dict(scope)
+                    loop_scope[node.var] = elem_t
+                    loop_ren = {k: v for k, v in rename.items() if k != node.var}
+                    self._emit_block(node.body, out, loop_scope, promoted, loop_ren, indent + "    ", ret_type)
+                    out.append(f"{indent}}}")
+
+            elif isinstance(node, A.TryCatch):
+                out.append(f"{indent}_niat_in_try = 1;")
+                out.append(f"{indent}if (setjmp(_niat_jmp) == 0) {{")
+                self._emit_block(node.try_body, out, scope, promoted, rename, indent + "    ", ret_type)
+                out.append(f"{indent}    _niat_in_try = 0;")
+                out.append(f"{indent}}} else {{")
+                out.append(f"{indent}    _niat_in_try = 0;")
+                self._emit_block(node.catch_body, out, scope, promoted, rename, indent + "    ", ret_type)
+                out.append(f"{indent}}}")
+
+            elif isinstance(node, A.Break):
+                out.append(f"{indent}break;")
+            elif isinstance(node, A.Continue):
+                out.append(f"{indent}continue;")
+            elif isinstance(node, A.ExprStmt):
+                out.append(f"{indent}{self._emit_expr(node.expr, scope, promoted, rename)};")
+
+
+def transpile_ast_to_c(source: str) -> str:
+    prog = parse(source)
+    info = analyze(prog)
+    return CCodeGen(prog, info).generate()
