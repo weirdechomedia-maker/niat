@@ -305,6 +305,7 @@
     <select id="exampleSelect" aria-label="Pilih contoh"></select>
     <button id="copyBtn">Salin</button>
     <button id="dlBtn">Unduh .nt</button>
+    <button id="wasmBtn" title="Uji Niat freestanding Wasm (0-import) vs JS">&#9889; Wasm Bench</button>
     <div class="args-wrap">
       <label for="cliArgs">CLI Args:</label>
       <input id="cliArgs" type="text" placeholder='mis: budi "halo dunia"'>
@@ -1188,6 +1189,53 @@ function runCurrent() {
 
 document.getElementById("runBtn").addEventListener("click", runCurrent);
 loadExample(0);
+
+const NIAT_DEMO_WASM_B64 = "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";
+const NIAT_DEMO_WASM_BYTES = 1588;
+
+async function runWasmBench() {
+  clearConsole();
+  setStatus("Menjalankan Wasm...", "warn");
+  try {
+    const binStr = atob(NIAT_DEMO_WASM_B64);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+    const mod = await WebAssembly.compile(bytes);
+    const imports = WebAssembly.Module.imports(mod);
+    const inst = await WebAssembly.instantiate(mod, {});
+    const fn = inst.exports.count_primes;
+
+    const N = 200000;
+    const t0w = performance.now();
+    const wRes = fn(N);
+    const wMs = performance.now() - t0w;
+
+    const t0j = performance.now();
+    let jRes = 0;
+    for (let n = 2; n <= N; n++) {
+      let p = 1;
+      for (let d = 2; d * d <= n; d++) {
+        if (n % d === 0) { p = 0; break; }
+      }
+      if (p) jRes++;
+    }
+    const jMs = performance.now() - t0j;
+    const ratio = (jMs / Math.max(wMs, 0.001)).toFixed(2);
+
+    appendLine("=== Niat Freestanding WebAssembly Benchmark ===", "info");
+    appendLine(`Ukuran .wasm   : ${NIAT_DEMO_WASM_BYTES.toLocaleString()} bytes (${(NIAT_DEMO_WASM_BYTES / 1024).toFixed(2)} KB)`, "info");
+    appendLine(`Imports        : ${imports.length} (no libc / no POSIX)`, "info");
+    appendLine(`count_primes(${N.toLocaleString()}) => Wasm: ${wRes} | JS: ${jRes}`, wRes === jRes ? "ok" : "err");
+    appendLine(`Waktu Niat Wasm: ${wMs.toFixed(2)} ms`, "ok");
+    appendLine(`Waktu JS V8    : ${jMs.toFixed(2)} ms (${ratio}x)`, "info");
+    setStatus("Wasm selesai", "ok");
+  } catch (err) {
+    appendLine("[Wasm Error] " + (err && err.message ? err.message : err), "err");
+    setStatus("Wasm error", "err");
+  }
+}
+
+document.getElementById("wasmBtn").addEventListener("click", runWasmBench);
 </script>
 </body>
 </html>
