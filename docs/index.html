@@ -337,7 +337,7 @@
   </div>
 
   <div class="note">
-    <strong>Mode Browser (JS Interpreter v1.2):</strong> mendukung sintaks bilingual ID/EN, <code>rapikan</code>/<code>trim</code>, <code>besar</code>/<code>upper</code>, <code>kecil</code>/<code>lower</code>, <code>ganti</code>/<code>replace</code>, <code>tanya</code>/<code>input</code> (dialog prompt), <code>simpan</code>/<code>baca</code> (virtual FS sementara), dan loop dengan batas pengaman tab. Perintah shell <code>jalankan</code>/<code>exec</code> ditandai khusus karena hanya berjalan di Linux/Termux — untuk kecepatan penuh (~66 KB native binary), jalankan <code>niat build file.nt</code> secara lokal.
+    <strong>Mode Browser (JS Interpreter v1.4):</strong> mendukung sintaks bilingual ID/EN, <code>rapikan</code>/<code>trim</code>, <code>besar</code>/<code>upper</code>, <code>kecil</code>/<code>lower</code>, <code>ganti</code>/<code>replace</code>, <code>tanya</code>/<code>input</code> (dialog prompt), <code>simpan</code>/<code>baca</code> (virtual FS sementara), dan loop dengan batas pengaman tab. Perintah shell <code>jalankan</code>/<code>exec</code> ditandai khusus karena hanya berjalan di Linux/Termux — untuk kecepatan penuh (~66 KB native binary), jalankan <code>niat --build file.nt</code> secara lokal.
   </div>
 </main>
 
@@ -346,7 +346,7 @@
 </footer>
 
 <script>
-const EXAMPLES = [{"name": "tes_v12.nt", "code": "tampil \"=== NIAT v1.2 STANDARD LIBRARY ===\"\n\nteks = \"   halo dunia niat   \"\ntampil \"Trim : [\" + rapikan(teks) + \"]\"\ntampil \"Upper: \" + besar(rapikan(teks))\ntampil \"Ganti: \" + ganti(rapikan(teks), \"dunia\", \"Indonesia\")\n\ntampil \"--- Output perintah shell (jalankan / exec) ---\"\nexec \"echo 'Shell OK dari Niat v1.2!' && uname -sm\"\n"}, {"name": "niat_info.nt", "code": "tampil \"=========================================\"\ntampil \"   NIAT SYSTEM INFO CLI (v1.2)\"\ntampil \"=========================================\"\n\ntampil \"--- Kernel & Arsitektur ---\"\nexec \"uname -srm\"\n\ntampil \"--- Waktu Aktif (Uptime) ---\"\nexec \"uptime -p 2>/dev/null || uptime\"\n\ntampil \"--- Pemakaian Memori (RAM) ---\"\nexec \"free -h | head -n 2\"\n\ntampil \"--- Ruang Penyimpanan (Disk) ---\"\nexec \"df -h / | tail -n 1\"\n\ntampil \"=========================================\"\n"}, {"name": "tes_v11_bilingual.nt", "code": "print \"=== NIAT v1.1 BILINGUAL (ID + EN) ===\"\n\ncounter = 0\nwhile counter < 5\n    counter = counter + 1\n    if counter == 2\n        tampil \"(skip 2 pakai ID)\"\n        continue\n    end\n    print \"Counter: {counter}\"\nselesai\n\ntry\n    data = read \"tidak_ada.txt\"\ncatch\n    print \"[OK] Error caught cleanly without crash!\"\nend\n\ntampil \"The end — campuran ID & EN sukses!\"\n"}, {"name": "kasir_dinamis.nt", "code": "impor \"rumus_kasir.nt\"\n\ntampil \"=== KASIR DINAMIS (NIAT v0.8) ===\"\nnama = tanya \"Nama pembeli: \"\n\nkeranjang = []\nselama 1 == 1\n    harga = tanya \"Harga barang (0 untuk selesai): \"\n    jika harga == \"0\"\n        berhenti\n    selesai\n    tambah harga ke keranjang\nselesai\n\njumlah_item = panjang(keranjang)\nsubtotal = jumlah dari keranjang\npajak = hitung_pajak(subtotal)\ndiskon = hitung_diskon(subtotal, 0.10)\ntotal_akhir = hitung_total(subtotal, pajak, diskon)\n\ntampil \"\"\ntampil \"--- Rincian Belanja ---\"\nuntuk setiap item di keranjang\n    tampil \"- Rp \" + item\nselesai\ntampil \"-----------------------\"\ntampil \"Jumlah item : {jumlah_item}\"\ntampil \"Subtotal    : Rp {subtotal}\"\ntampil \"Pajak (11%) : Rp {pajak}\"\ntampil \"Diskon (10%): Rp {diskon}\"\ntampil \"TOTAL BAYAR : Rp {total_akhir}\"\n\nsimpan \"struk_dinamis.txt\" \"Kasir Dinamis | Pembeli: {nama} | Item: {jumlah_item} | Total: Rp {total_akhir}\"\n"}, {"name": "rumus_kasir.nt", "code": "tugas hitung_pajak(subtotal)\n    kembali subtotal * 0.11\nselesai\n\ntugas hitung_diskon(subtotal, persen)\n    kembali subtotal * persen\nselesai\n\ntugas hitung_total(subtotal, pajak, diskon)\n    kembali subtotal + pajak - diskon\nselesai\n"}, {"name": "tes_v10.nt", "code": "tampil \"=== NIAT LANGUAGE v1.0 ===\"\n\ncoba\n    isi = baca \"file_tidak_ada.txt\"\n    tampil \"Baris ini tidak akan dijalankan\"\ntangkap\n    tampil \"[OK] Error tertangkap rapi: file tidak ditemukan, program tetap jalan!\"\nselesai\n\ntampil \"Program selesai tanpa crash!\"\n"}, {"name": "bench.nt", "code": "tampil \"=== BENCHMARK NIAT v1.1 (10 Juta Iterasi) ===\"\ntotal = 0.0\ni = 1\nselama i <= 10000000\n    total = total + (i * 3) - (i / 2.0)\n    i = i + 1\nselesai\ntampil \"Hasil: {total}\"\n"}];
+const EXAMPLES = [{"name": "tes_v12.nt", "code": "tampil \"=== NIAT v1.2 STANDARD LIBRARY ===\"\n\nteks = \"   halo dunia niat   \"\ntampil \"Trim : [\" + rapikan(teks) + \"]\"\ntampil \"Upper: \" + besar(rapikan(teks))\ntampil \"Ganti: \" + ganti(rapikan(teks), \"dunia\", \"Indonesia\")\n\ntampil \"--- Output perintah shell (jalankan / exec) ---\"\nexec \"echo 'Shell OK dari Niat v1.2!' && uname -sm\"\n"}, {"name": "niat_info.nt", "code": "tampil \"=========================================\"\ntampil \"   NIAT SYSTEM INFO CLI (v1.2)\"\ntampil \"=========================================\"\n\ntampil \"--- Kernel & Arsitektur ---\"\nexec \"uname -srm\"\n\ntampil \"--- Waktu Aktif (Uptime) ---\"\nexec \"uptime -p 2>/dev/null || uptime\"\n\ntampil \"--- Pemakaian Memori (RAM) ---\"\nexec \"free -h | head -n 2\"\n\ntampil \"--- Ruang Penyimpanan (Disk) ---\"\nexec \"df -h / | tail -n 1\"\n\ntampil \"=========================================\"\n"}, {"name": "tes_v11_bilingual.nt", "code": "print \"=== NIAT v1.1 BILINGUAL (ID + EN) ===\"\n\ncounter = 0\nwhile counter < 5\n    counter = counter + 1\n    if counter == 2\n        tampil \"(skip 2 pakai ID)\"\n        continue\n    end\n    print \"Counter: {counter}\"\nselesai\n\ntry\n    data = read \"tidak_ada.txt\"\ncatch\n    print \"[OK] Error caught cleanly without crash!\"\nend\n\ntampil \"The end — campuran ID & EN sukses!\"\n"}, {"name": "kasir_dinamis.nt", "code": "impor \"rumus_kasir.nt\"\n\ntampil \"=== KASIR DINAMIS (NIAT v0.8) ===\"\nnama = tanya \"Nama pembeli: \"\n\nkeranjang = []\nselama 1 == 1\n    harga = tanya \"Harga barang (0 untuk selesai): \"\n    jika harga == \"0\"\n        berhenti\n    selesai\n    tambah harga ke keranjang\nselesai\n\njumlah_item = panjang(keranjang)\nsubtotal = jumlah dari keranjang\npajak = hitung_pajak(subtotal)\ndiskon = hitung_diskon(subtotal, 0.10)\ntotal_akhir = hitung_total(subtotal, pajak, diskon)\n\ntampil \"\"\ntampil \"--- Rincian Belanja ---\"\nuntuk setiap item di keranjang\n    tampil \"- Rp \" + item\nselesai\ntampil \"-----------------------\"\ntampil \"Jumlah item : {jumlah_item}\"\ntampil \"Subtotal    : Rp {subtotal}\"\ntampil \"Pajak (11%) : Rp {pajak}\"\ntampil \"Diskon (10%): Rp {diskon}\"\ntampil \"TOTAL BAYAR : Rp {total_akhir}\"\n\nsimpan \"struk_dinamis.txt\" \"Kasir Dinamis | Pembeli: {nama} | Item: {jumlah_item} | Total: Rp {total_akhir}\"\n"}, {"name": "rumus_kasir.nt", "code": "tugas hitung_pajak(subtotal)\n    kembali subtotal * 0.11\nselesai\n\ntugas hitung_diskon(subtotal, persen)\n    kembali subtotal * persen\nselesai\n\ntugas hitung_total(subtotal, pajak, diskon)\n    kembali subtotal + pajak - diskon\nselesai\n"}, {"name": "tes_v10.nt", "code": "tampil \"=== NIAT LANGUAGE v1.0 ===\"\n\ncoba\n    isi = baca \"file_tidak_ada.txt\"\n    tampil \"Baris ini tidak akan dijalankan\"\ntangkap\n    tampil \"[OK] Error tertangkap rapi: file tidak ditemukan, program tetap jalan!\"\nselesai\n\ntampil \"Program selesai tanpa crash!\"\n"}, {"name": "bench.nt", "code": "tampil \"=== BENCHMARK NIAT v1.1 (100 Ribu Iterasi - Mode Browser) ===\"\ntotal = 0.0\ni = 1\nselama i <= 100000\n    total = total + (i * 3) - (i / 2.0)\n    i = i + 1\nselesai\ntampil \"Hasil: {total}\"\n"}];
 
 const codeEl = document.getElementById("code");
 const hlEl = document.getElementById("highlight");
@@ -465,7 +465,7 @@ document.getElementById("dlBtn").addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 
-/* ---------------- Niat v1.2 JS Interpreter ---------------- */
+/* ---------------- Niat v1.4 JS Interpreter ---------------- */
 
 class BreakSignal {}
 class ContinueSignal {}
@@ -838,7 +838,30 @@ function parseSequence(lines, state, stopWords) {
   return { body, stoppedBy: null };
 }
 
+function expandBrowserImports(src, visited = new Set()) {
+  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  for (const ln of lines) {
+    const m = ln.match(/^\s*(?:impor|import)\s+"([^"]+)"\s*$/);
+    if (m) {
+      const target = m[1];
+      const candidates = target.endsWith(".nt") ? [target] : [target, target + ".nt"];
+      const ex = (typeof EXAMPLES !== "undefined" ? EXAMPLES : []).find(e => candidates.includes(e.name));
+      if (ex) {
+        if (!visited.has(ex.name)) {
+          visited.add(ex.name);
+          out.push(expandBrowserImports(ex.code, visited));
+        }
+        continue;
+      }
+    }
+    out.push(ln);
+  }
+  return out.join("\n");
+}
+
 function runNiat(source, cliArgs) {
+  source = expandBrowserImports(source);
   const startTime = performance.now();
   const lines = [];
   const rawLines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -861,7 +884,7 @@ function runNiat(source, cliArgs) {
   function checkBudget(lineNo) {
     steps++;
     if (steps > 250000 || (steps % 2000 === 0 && performance.now() - startTime > 1500)) {
-      throw new Error(`Batas eksekusi browser tercapai (baris ${lineNo}). Untuk loop jutaan iterasi seperti bench.nt, compile lokal dengan: niat build`);
+      throw new Error(`Batas eksekusi browser tercapai (baris ${lineNo}). Untuk loop jutaan iterasi seperti bench.nt, gunakan tombol Wasm Bench atau compile lokal dengan: niat --build`);
     }
   }
 
@@ -1079,7 +1102,7 @@ function runNiat(source, cliArgs) {
           break;
         }
         case "import":
-          appendLine(`[info] '${st.raw}' hanya didukung di mode lokal (niat run/build).`, "line-info");
+          appendLine(`[info] Modul '${st.raw}' tidak ditemukan di browser — jalankan lokal dengan: niat <file.nt> / niat --build`, "line-info");
           break;
         case "save": {
           const m = st.rest.match(/^("(?:\\.|[^"\\])*")\s+(.+)$/);
