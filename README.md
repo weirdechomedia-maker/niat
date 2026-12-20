@@ -1,8 +1,9 @@
-# Niat Language (.nt) v1.3.1
+# Niat Language (.nt) v1.4.0
 
 [![Niat CI](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml/badge.svg)](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml)
 
-**Live Playground:** [https://weirdechomedia-maker.github.io/niat/](https://weirdechomedia-maker.github.io/niat/)
+**Live Playground:** [https://weirdechomedia-maker.github.io/niat/](https://weirdechomedia-maker.github.io/niat/)  
+**Bandingkan Bahasa:** [https://weirdechomedia-maker.github.io/niat/compare.html](https://weirdechomedia-maker.github.io/niat/compare.html)
 
 **Niat** adalah bahasa pemrograman ringan **Bilingual (Bahasa Indonesia & English)** dengan *interpreter* Python, *transpiler/compiler* native via **C (`gcc -O3 -march=native -flto -s`)** (~**66 KB**), serta *compiler* **WebAssembly freestanding (`--wasm`)** tanpa `libc`/POSIX (0 import).
 
@@ -10,7 +11,16 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ---
 
-## Yang Baru di v1.3.x
+## Yang Baru di v1.4.0
+
+- **Sistem Modul Bilingual (`impor` / `import`):** Mendukung pemuatan modul eksternal di CLI Python, compiler AST C, dan langsung di **Live Playground** browser (otomatis resolve dari daftar contoh `EXAMPLES` dengan proteksi *circular import*), termasuk modul `matematika.nt` (`tambah`, `kali`, `kuadrat`).
+- **Live Playground JS Interpreter `v1.4`:**
+  - Tambahan contoh instan tanpa popup: **`pola_bintang.nt`**, **`fizzbuzz_id_en.nt`**, **`demo_matematika.nt`**, dan modul **`matematika.nt`**.
+  - **`bench.nt` aman di browser** (10.000 iterasi di mode browser; gunakan **Wasm Bench** atau `niat --build` untuk 10 juta iterasi).
+  - Deteksi output kosong otomatis dengan pesan `[info]` saat menjalankan file modul murni seperti `rumus_kasir.nt` dan `matematika.nt`.
+- **Halaman Bandingkan Bahasa (`docs/compare.html`):** Perbandingan interaktif responsif HP/Desktop antara **Niat (ID/EN)** vs **Python** vs **JavaScript** vs **C** pada 4 studi kasus: *FizzBuzz*, *Piramida Bintang*, *Fungsi & Modul*, dan *Error Handling*.
+
+## Riwayat Rilis Sebelumnya (v1.3.x & v1.2)
 
 ### v1.3.1
 - **Paritas format cetak `double` ala Python:** `niat_str_auto` (dan *codegen* AST di `codegen_c.py`) menggunakan format `%.15g` + akhiran `.0` untuk angka *finite* tanpa titik desimal/notasi ilmiah (mis. `0.5`, `1.0`, `3.5`, `10.0`, `27.5`, dan `125000012500000.0`).
@@ -133,11 +143,6 @@ python3 /opt/niat/tests/test_parity.py
 1. Salin folder `/opt/niat/vscode-niat/` ke direktori ekstensi VS Code (`~/.vscode/extensions/niat-lang` di Linux/macOS atau `%USERPROFILE%\.vscode\extensions\niat-lang` di Windows).
 2. Jalankan perintah `Developer: Reload Window` di VS Code.
 
----
-
-## Lisensi
-
-Didistribusikan di bawah lisensi MIT (lihat file `LICENSE`).
 
 ## Performa & Optimasi `NiatDict`
 
@@ -219,3 +224,9 @@ Jalankan `python3 /opt/niat/tests/bench_all.py` untuk mereproduksi perbandingan 
 | C (`gcc -O3 -s`) | 31.55 | 66.0 | OK |
 | **Niat Native (`gcc -O3`)** | **32.37** | **66.0** | OK |
 | Rust (`rustc -O`) | 33.24 | 325.0 | OK |
+
+---
+
+## Lisensi
+
+Didistribusikan di bawah lisensi MIT (lihat file `LICENSE`).
