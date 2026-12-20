@@ -419,14 +419,26 @@ static inline double niat_fmod(double a, double b) {
     if (r != 0.0 && ((r < 0.0) != (b < 0.0))) r += b;
     return r;
 }
+static inline char* _niat_fmt_long(char* buf, long v, int dot0) {
+    char tmp[32]; int n = 0, neg = (v < 0), pos = 0;
+    unsigned long uv = neg ? (0UL - (unsigned long)v) : (unsigned long)v;
+    if (!uv) tmp[n++] = '0';
+    while (uv) { tmp[n++] = (char)('0' + uv % 10UL); uv /= 10UL; }
+    if (neg) buf[pos++] = '-';
+    while (n) buf[pos++] = tmp[--n];
+    if (dot0) { buf[pos++] = '.'; buf[pos++] = '0'; }
+    buf[pos] = '\0'; return buf;
+}
 static inline char* niat_str_auto(double v) {
-    static char _nb[32][64];
-    static int _ni = 0;
+    static char _nb[32][64]; static int _ni = 0;
     char* buf = _nb[(_ni++) & 31];
+    if (isfinite(v) && v >= -1e14 && v <= 1e14) {
+        long iv = (long)v;
+        if ((double)iv == v && !(v == 0.0 && signbit(v))) return _niat_fmt_long(buf, iv, 1);
+    }
     snprintf(buf, 64, "%.15g", v);
-    if (isfinite(v) && strchr(buf, '.') == NULL && strchr(buf, 'e') == NULL && strchr(buf, 'E') == NULL) {
-        size_t len = strlen(buf);
-        if (len + 2 < 64) { buf[len] = '.'; buf[len + 1] = '0'; buf[len + 2] = '\0'; }
+    if (isfinite(v) && !strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'E')) {
+        size_t l = strlen(buf); if (l + 2 < 64) { buf[l] = '.'; buf[l+1] = '0'; buf[l+2] = '\0'; }
     }
     return buf;
 }
@@ -742,11 +754,10 @@ static char* niat_concat_ss(const char* a, const char* b) {
     return res;
 }
 
-static char* niat_str_long(long v) {
-    char* buf = (char*)malloc(32);
-    if (!buf) exit(1);
-    snprintf(buf, 32, "%ld", v);
-    return buf;
+static inline char* niat_str_long(long v) {
+    static char _lb[32][32];
+    static int _li = 0;
+    return _niat_fmt_long(_lb[(_li++) & 31], v, 0);
 }
 
 static char* niat_str_double(double v) {
