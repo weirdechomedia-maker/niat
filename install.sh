@@ -81,8 +81,8 @@ esac
 echo ""
 echo "Contoh uji cepat:"
 if [ -f "$TARGET_DIR/examples/tes_v11_bilingual.nt" ]; then
-    echo "  niat run ${TARGET_DIR}/examples/tes_v11_bilingual.nt"
+    echo "  niat ${TARGET_DIR}/examples/tes_v11_bilingual.nt"
 fi
 if [ -f "$TARGET_DIR/examples/bench.nt" ]; then
-    echo "  niat build ${TARGET_DIR}/examples/bench.nt && ./bench"
+    echo "  niat --build ${TARGET_DIR}/examples/bench.nt && ./bench"
 fi

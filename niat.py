@@ -2074,6 +2074,15 @@ if __name__ == "__main__":
                 sys.path.insert(0, niat_dir)
             from niat_ast.__main__ import build_ast
             build_ast(files[0], keep_c=keep_c, output=out_path)
+    elif len(sys.argv) >= 2 and sys.argv[1] in ("-v", "--version", "version"):
+        print("Niat Language v1.3.1")
+    elif len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help", "help"):
+        print("Pemakaian:")
+        print("  niat <file.nt>                                   (jalankan langsung)")
+        print("  niat --build <file.nt> [--keep-c] [-o out]       (default: engine AST v1.3)")
+        print("  niat --build <file.nt> --legacy [--keep-c]       (fallback: engine regex v1.2.4)")
+        print("  niat --version | -v | version                    (tampilkan versi)")
+        print("  niat --help | -h | help                          (tampilkan bantuan)")
     elif len(sys.argv) >= 2:
         kode = proses_impor(sys.argv[1])
         jalankan_niat(kode, sys.argv[2:])
@@ -2082,3 +2091,5 @@ if __name__ == "__main__":
         print("  niat <file.nt>                                   (jalankan langsung)")
         print("  niat --build <file.nt> [--keep-c] [-o out]       (default: engine AST v1.3)")
         print("  niat --build <file.nt> --legacy [--keep-c]       (fallback: engine regex v1.2.4)")
+        print("  niat --version | -v | version                    (tampilkan versi)")
+        print("  niat --help | -h | help                          (tampilkan bantuan)")
