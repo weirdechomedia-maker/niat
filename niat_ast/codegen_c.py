@@ -515,7 +515,7 @@ class CCodeGen:
                                 args.append(f"niat_str_auto({ce})")
                             else:
                                 fmts.append("%s")
-                                args.append(f"niat_str_auto({f"(double)({ce})"})")
+                                args.append(f"niat_str_auto((double)({ce}))")
                         else:
                             fmts.append("%ld")
                             args.append(f"(long)({ce})")

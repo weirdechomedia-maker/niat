@@ -657,10 +657,7 @@ static char* niat_str_long(long v) {
 }
 
 static char* niat_str_double(double v) {
-    char* buf = (char*)malloc(64);
-    if (!buf) exit(1);
     return niat_str_auto(v);
-    return buf;
 }
 '''
 
