@@ -805,9 +805,11 @@ static void niat_simpan(const char* path, const char* content) {
     fclose(f);
 }
 
-static char* niat_concat_ss(const char* a, const char* b) {
-    size_t la = strlen(a), lb = strlen(b);
-    char* res = (char*)malloc(la + lb + 1);
+static inline char* niat_concat_ss(const char* a, const char* b) {
+    static char _cb[64][64];
+    static int _ci = 0;
+    size_t la = strlen(a), lb = strlen(b), tot = la + lb + 1;
+    char* res = (tot <= 64) ? _cb[(_ci++) & 63] : (char*)malloc(tot);
     if (!res) exit(1);
     memcpy(res, a, la);
     memcpy(res + la, b, lb + 1);
