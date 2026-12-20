@@ -430,12 +430,22 @@ static inline char* niat_str_auto(double v) {
     }
     return buf;
 }
+static inline char* niat_str_alloc(size_t need) {
+    static char _sb[64][256];
+    static unsigned _si = 0;
+    if (need <= 256) return _sb[(_si++) & 63];
+    return (char*)malloc(need);
+}
 static inline char* niat_str_trim(const char* s) {
     if (!s) return "";
-    while (*s && isspace((unsigned char)*s)) s++;
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r' || *s == '\v' || *s == '\f') s++;
     size_t len = strlen(s);
-    while (len > 0 && isspace((unsigned char)s[len - 1])) len--;
-    char* out = (char*)malloc(len + 1);
+    while (len > 0) {
+        unsigned char c = (unsigned char)s[len - 1];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f') len--;
+        else break;
+    }
+    char* out = niat_str_alloc(len + 1);
     memcpy(out, s, len);
     out[len] = '\0';
     return out;
@@ -443,36 +453,46 @@ static inline char* niat_str_trim(const char* s) {
 static inline char* niat_str_upper(const char* s) {
     if (!s) return "";
     size_t len = strlen(s);
-    char* out = (char*)malloc(len + 1);
-    for (size_t i = 0; i < len; i++) out[i] = (char)toupper((unsigned char)s[i]);
+    char* out = niat_str_alloc(len + 1);
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        out[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
+    }
     out[len] = '\0';
     return out;
 }
 static inline char* niat_str_lower(const char* s) {
     if (!s) return "";
     size_t len = strlen(s);
-    char* out = (char*)malloc(len + 1);
-    for (size_t i = 0; i < len; i++) out[i] = (char)tolower((unsigned char)s[i]);
+    char* out = niat_str_alloc(len + 1);
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        out[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
+    }
     out[len] = '\0';
     return out;
 }
 static inline char* niat_str_replace(const char* s, const char* old_s, const char* new_s) {
-    if (!s || !old_s || !new_s || !*old_s) return strdup(s ? s : "");
-    size_t olen = strlen(old_s), nlen = strlen(new_s);
-    const char* p = s;
-    size_t count = 0;
+    if (!s || !old_s || !new_s || !*old_s) return (char*)(s ? s : "");
+    const char* hit = strstr(s, old_s);
+    if (!hit) return (char*)s;
+    size_t slen = strlen(s), olen = strlen(old_s), nlen = strlen(new_s);
+    size_t count = 1;
+    const char* p = hit + olen;
     while ((p = strstr(p, old_s))) { count++; p += olen; }
-    char* out = (char*)malloc(strlen(s) + count * (nlen - olen) + 1);
+    size_t out_len = (nlen >= olen) ? (slen + count * (nlen - olen)) : (slen - count * (olen - nlen));
+    char* out = niat_str_alloc(out_len + 1);
     char* d = out;
     p = s;
-    const char* hit;
-    while ((hit = strstr(p, old_s))) {
+    do {
         size_t chunk = (size_t)(hit - p);
         memcpy(d, p, chunk); d += chunk;
         memcpy(d, new_s, nlen); d += nlen;
         p = hit + olen;
-    }
-    strcpy(d, p);
+    } while ((hit = strstr(p, old_s)));
+    size_t tail = slen - (size_t)(p - s);
+    memcpy(d, p, tail);
+    d[tail] = '\0';
     return out;
 }
 static inline void niat_exec_cmd(const char* cmd) {
