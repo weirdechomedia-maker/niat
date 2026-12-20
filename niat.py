@@ -2013,7 +2013,7 @@ def build_niat(file_nt, keep_c=False):
 
     print(f"[Niat v1.2.4] Generated {file_c} -> compiling binary '{base}'...")
     gcc_cmd = ["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", base]
-    if kode_c.count("niat_fmod(") > 1:
+    if True:
         gcc_cmd.append("-lm")
     res = subprocess.run(gcc_cmd, capture_output=True, text=True)
     if res.returncode != 0:
@@ -2030,6 +2030,32 @@ def build_niat(file_nt, keep_c=False):
     print(f"[Niat v1.2.4] Selesai! Ukuran binary '{base}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--wasm":
+        keep_c = False
+        out_path = ""
+        files = []
+        i = 2
+        while i < len(sys.argv):
+            a = sys.argv[i]
+            if a == "--keep-c":
+                keep_c = True
+                i += 1
+            elif a in ("-o", "--output"):
+                if i + 1 >= len(sys.argv):
+                    print("[Niat Error] Flag -o membutuhkan path output.")
+                    sys.exit(1)
+                out_path = sys.argv[i + 1]
+                i += 2
+            else:
+                files.append(a)
+                i += 1
+        if not files:
+            print("Pemakaian: niat --wasm <file.nt> [--keep-c] [-o out.wasm]")
+            sys.exit(1)
+        from niat_ast.__main__ import build_ast
+        build_ast(files[0], keep_c=keep_c, output=out_path, wasm=True)
+        sys.exit(0)
+
     if len(sys.argv) >= 2 and sys.argv[1] == "--build":
         raw_args = sys.argv[2:]
         keep_c = False

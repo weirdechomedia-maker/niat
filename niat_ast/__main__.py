@@ -4,7 +4,7 @@ import sys
 from .codegen_c import load_source_with_imports, transpile_ast_to_c
 
 
-def build_ast(file_nt: str, keep_c: bool = False, output: str = ""):
+def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False):
     kode = load_source_with_imports(file_nt)
     if output:
         out_bin = os.path.abspath(output)
@@ -18,18 +18,29 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = ""):
         file_c = out_bin + ".c"
         label_bin = out_bin
 
-    kode_c = transpile_ast_to_c(kode)
+    kode_c = transpile_ast_to_c(kode, wasm=wasm)
     with open(file_c, "w", encoding="utf-8") as f:
         f.write(kode_c)
 
-    print(f"[Niat v1.3-AST] Generated {file_c} -> compiling binary '{label_bin}'...")
-    gcc_cmd = ["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", out_bin]
-    if kode_c.count("niat_fmod(") > 1:
-        gcc_cmd.append("-lm")
-    res = subprocess.run(gcc_cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        print("[Niat AST Error] Gagal compile dengan gcc:\n" + res.stderr)
-        sys.exit(1)
+    if wasm:
+        clang_bin = "/data/data/com.termux/files/usr/bin/clang"
+        if not os.path.exists(clang_bin):
+            clang_bin = "clang"
+        print(f"[Niat v1.3-AST] Generated {file_c} -> compiling wasm '{label_bin}'...")
+        cmd = [clang_bin, "--target=wasm32", "-O3", "-nostdlib", "-Wl,--no-entry", "-Wl,--export-all", file_c, "-o", out_bin]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print("[Niat AST Error] Gagal compile wasm dengan clang:\n" + res.stderr)
+            sys.exit(1)
+    else:
+        print(f"[Niat v1.3-AST] Generated {file_c} -> compiling binary '{label_bin}'...")
+        gcc_cmd = ["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", out_bin]
+        if True:
+            gcc_cmd.append("-lm")
+        res = subprocess.run(gcc_cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            print("[Niat AST Error] Gagal compile dengan gcc:\n" + res.stderr)
+            sys.exit(1)
 
     if not keep_c and os.path.exists(file_c):
         os.remove(file_c)
@@ -45,6 +56,7 @@ def main():
     raw_args = sys.argv[1:]
     keep_c = False
     build = False
+    wasm = False
     output = ""
     files = []
     i = 0
@@ -54,6 +66,10 @@ def main():
             keep_c = True
             i += 1
         elif a == "--build":
+            build = True
+            i += 1
+        elif a == "--wasm":
+            wasm = True
             build = True
             i += 1
         elif a in ("-o", "--output"):
@@ -72,7 +88,7 @@ def main():
     if not build or not files:
         print("Pemakaian: python3 -m niat_ast --build <file.nt> [--keep-c] [-o <output>]")
         sys.exit(1)
-    build_ast(files[0], keep_c=keep_c, output=output)
+    build_ast(files[0], keep_c=keep_c, output=output, wasm=wasm)
 
 
 if __name__ == "__main__":
