@@ -3,7 +3,7 @@ import subprocess
 import sys
 import tempfile
 
-NIAT_PY = "/opt/niat/niat.py"
+NIAT_PY = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))), "niat.py")
 
 
 def outputs_equal(a, b):
