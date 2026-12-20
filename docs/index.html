@@ -1202,6 +1202,9 @@ function runCurrent() {
     if (res.nativeSkipped > 0) {
       setStatus(`${res.nativeSkipped} native dilewati · ${msStr}`, "warn");
     } else {
+      if (typeof outputEl !== "undefined" && outputEl.childNodes.length === 0) {
+        appendLine("[info] Selesai tanpa output — file ini kemungkinan hanya berisi definisi fungsi/modul (tanpa perintah tampil).", "line-info");
+      }
       setStatus(`selesai · ${msStr}`, "ok");
     }
   } catch (e) {
