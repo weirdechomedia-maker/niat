@@ -1,0 +1,33 @@
+srv = http_listen(8080)
+tampil "Kasir Warung Sembako (Niat) jalan di http://localhost:8080"
+
+i = 1
+selama i > 0
+    cli = http_accept(srv)
+    p = http_path(cli)
+    ditangani = 0
+
+    jika p == "/"
+        http_file(cli, "examples/kasir_warung/index.html", "text/html")
+        ditangani = 1
+    selesai
+
+    jika p == "/style.css"
+        http_file(cli, "examples/kasir_warung/style.css", "text/css")
+        ditangani = 1
+    selesai
+
+    jika p == "/app.js"
+        http_file(cli, "examples/kasir_warung/app.js", "application/javascript")
+        ditangani = 1
+    selesai
+
+    jika p == "/api/status"
+        http_json(cli, "{\"ok\":true,\"app\":\"Kasir Warung Sembako\",\"engine\":\"Niat\"}")
+        ditangani = 1
+    selesai
+
+    jika ditangani == 0
+        http_404(cli, "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='stylesheet' href='/style.css'></head><body><main class='wrap'><div class='card'><h2>404 Tidak Ditemukan</h2><p>Path " + p + " tidak ada.</p><a class='btn' href='/'>Kembali ke Kasir</a></div></main></body></html>")
+    selesai
+selesai

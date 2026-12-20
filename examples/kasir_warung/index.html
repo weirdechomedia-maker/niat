@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kasir Warung Sembako • Niat</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>Kasir Warung Sembako</h1>
+      <span class="badge">Powered by Niat</span>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="kasir">Kasir</button>
+      <button class="tab" data-tab="laporan">Pembukuan</button>
+      <button class="tab" data-tab="produk">Produk</button>
+    </nav>
+
+    <section id="tab-kasir" class="panel active">
+      <div class="card">
+        <h2>Scan Barcode / Tambah Cepat</h2>
+        <div class="row">
+          <input id="barcodeInput" type="text" placeholder="Ketik / scan barcode lalu Enter" inputmode="numeric" />
+          <button id="btnAddBarcode" class="small">Cari</button>
+        </div>
+        <div class="row">
+          <button id="btnScan" type="button">Buka Kamera Scan</button>
+          <button id="btnStopScan" type="button" class="sec" style="display:none">Tutup Kamera</button>
+        </div>
+        <div id="videoWrap">
+          <video id="video" playsinline muted></video>
+        </div>
+        <p id="scanMsg" class="scan-msg">Siap scan. Di HP gunakan Chrome/Edge pada localhost atau HTTPS.</p>
+        <div id="quickProducts" class="quick-grid"></div>
+      </div>
+
+      <div class="card">
+        <h2>Keranjang Belanja</h2>
+        <div id="cartList"><p class="empty">Keranjang masih kosong.</p></div>
+        <div class="total-box">
+          <span>Total</span>
+          <span id="cartTotal">Rp 0</span>
+        </div>
+        <div class="row">
+          <input id="payInput" type="number" placeholder="Uang bayar (Rp)" min="0" />
+          <button id="btnExact" type="button" class="sec small">Uang Pas</button>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <span class="meta">Kembalian</span>
+          <strong id="changeOut">Rp 0</strong>
+        </div>
+        <div class="row">
+          <button id="btnCheckout" type="button">Simpan Transaksi</button>
+          <button id="btnClearCart" type="button" class="sec small">Batal</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-laporan" class="panel">
+      <div class="card">
+        <h2>Ringkasan Pembukuan</h2>
+        <div class="kpi-grid">
+          <div class="kpi"><small>Total Omzet</small><strong id="kpiOmzet">Rp 0</strong></div>
+          <div class="kpi"><small>Transaksi</small><strong id="kpiCount">0</strong></div>
+        </div>
+        <div class="row">
+          <button id="btnExportCsv" type="button">Export CSV</button>
+          <button id="btnResetLog" type="button" class="danger small">Reset</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Riwayat Transaksi</h2>
+        <div id="txList"><p class="empty">Belum ada transaksi tercatat.</p></div>
+      </div>
+    </section>
+
+    <section id="tab-produk" class="panel">
+      <div class="card">
+        <h2>Tambah / Update Barang</h2>
+        <input id="pBarcode" type="text" placeholder="Barcode (mis. 8992753101105)" />
+        <input id="pName" type="text" placeholder="Nama barang (mis. Indomie Goreng)" />
+        <input id="pPrice" type="number" placeholder="Harga jual (Rp)" min="0" />
+        <button id="btnSaveProduct" type="button">Simpan Barang</button>
+      </div>
+      <div class="card">
+        <h2>Daftar Barang Warung</h2>
+        <div id="productList"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
