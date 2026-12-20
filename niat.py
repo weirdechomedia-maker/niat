@@ -136,9 +136,8 @@ def jalankan_niat(kode, cli_args=None):
             j += 1
         return pos_lain, end
 
-    def panggil_fungsi(nama_fn, arg_str):
+    def _panggil_fungsi_vals(nama_fn, arg_vals):
         param_names, f_start, f_end = fungsi[nama_fn]
-        arg_vals = [evaluasi_ekspresi(a) for a in arg_str.split(",") if a.strip()]
         env_lama = env.copy()
         for p, v in zip(param_names, arg_vals):
             env[p] = v
@@ -150,6 +149,10 @@ def jalankan_niat(kode, cli_args=None):
         env.clear()
         env.update(env_lama)
         return ret_val
+
+    def panggil_fungsi(nama_fn, arg_str):
+        arg_vals = [evaluasi_ekspresi(a) for a in _split_call_args(arg_str) if a.strip()]
+        return _panggil_fungsi_vals(nama_fn, arg_vals)
 
     def evaluasi_ekspresi(eksp):
         eksp = eksp.strip()
@@ -190,9 +193,9 @@ def jalankan_niat(kode, cli_args=None):
         if m_len:
             return len(env.get(m_len.group(1), []))
 
-        m_call = re.match(r'^(\w+)\(([^)]*)\)$', eksp)
-        if m_call and m_call.group(1) in fungsi:
-            return panggil_fungsi(m_call.group(1), m_call.group(2))
+        top_call = _parse_top_call(eksp)
+        if top_call and top_call[0] in fungsi:
+            return panggil_fungsi(top_call[0], top_call[1])
 
         if eksp.startswith('"') and eksp.endswith('"') and '+' not in eksp:
             return eksp[1:-1]
@@ -212,7 +215,11 @@ def jalankan_niat(kode, cli_args=None):
                 "baca": _niat_baca_file,
                 "read": _niat_baca_file,
             }
-            return eval(eksp, {"__builtins__": {}, **niat_builtins}, env)
+            user_fns = {
+                _fn: (lambda *a, _n=_fn: _panggil_fungsi_vals(_n, list(a)))
+                for _fn in fungsi
+            }
+            return eval(eksp, {"__builtins__": {}, **niat_builtins, **user_fns}, env)
         except Exception:
             return env.get(eksp, eksp)
 
@@ -391,10 +398,9 @@ def jalankan_niat(kode, cli_args=None):
                         eksekusi_blok(_line_idx + 1, _next_idx)
                         break
                 idx = pos_selesai + 1
-            elif re.match(r'^(\w+)\(([^)]*)\)$', baris):
-                m_call = re.match(r'^(\w+)\(([^)]*)\)$', baris)
-                if m_call.group(1) in fungsi:
-                    panggil_fungsi(m_call.group(1), m_call.group(2))
+            elif _parse_top_call(baris) is not None and _parse_top_call(baris)[0] in fungsi:
+                _cn, _ca = _parse_top_call(baris)
+                panggil_fungsi(_cn, _ca)
                 idx += 1
             elif re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris):
                 m_ca = re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris)
@@ -415,7 +421,18 @@ def jalankan_niat(kode, cli_args=None):
                 idx += 1
             elif "=" in baris:
                 kiri, kanan = baris.split("=", 1)
-                env[kiri.strip()] = evaluasi_ekspresi(kanan)
+                kiri_s = kiri.strip()
+                val_rhs = evaluasi_ekspresi(kanan)
+                m_idx_set = re.match(r'^(\w+)\[(.+)\]$', kiri_s)
+                if m_idx_set and m_idx_set.group(1) in env and isinstance(env[m_idx_set.group(1)], (dict, list)):
+                    target_obj = env[m_idx_set.group(1)]
+                    key_val = evaluasi_ekspresi(m_idx_set.group(2))
+                    if isinstance(target_obj, list):
+                        target_obj[int(key_val)] = val_rhs
+                    else:
+                        target_obj[key_val] = val_rhs
+                else:
+                    env[kiri_s] = val_rhs
                 idx += 1
             else:
                 print(f"[Niat Error] Baris {idx+1} tidak dikenali: {baris}")
@@ -630,6 +647,8 @@ typedef struct {
     NiatDictEntry* data;
     size_t cap;
     long len;
+    size_t hash_len;
+    size_t arr_len;
     double* arr_num;
     unsigned char* arr_used;
     size_t arr_cap;
@@ -663,29 +682,121 @@ static inline void niat_dict_key_set(NiatDictEntry* e, const char* k, size_t kle
         e->key_sso = 0;
     }
 }
+static inline int niat_dict_parse_canon_cstr(const char* s, size_t limit, size_t* out_idx) {
+    if (!s || !s[0] || limit == 0) return 0;
+    if (s[0] == '0') {
+        if (s[1] == '\0') { *out_idx = 0; return 1; }
+        return 0;
+    }
+    if (s[0] < '1' || s[0] > '9') return 0;
+    unsigned long long v = (unsigned long long)(s[0] - '0');
+    for (size_t i = 1; s[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < '0' || c > '9') return 0;
+        v = v * 10ULL + (unsigned long long)(c - '0');
+        if (v >= (unsigned long long)limit) return 0;
+    }
+    if (v >= (unsigned long long)limit) return 0;
+    *out_idx = (size_t)v;
+    return 1;
+}
 
 static inline NiatDict niat_dict_new(void) {
     NiatDict d;
-    d.data = NULL; d.cap = 0; d.len = 0;
+    d.data = NULL; d.cap = 0; d.len = 0; d.hash_len = 0; d.arr_len = 0;
     d.arr_num = NULL; d.arr_used = NULL; d.arr_cap = 0;
     return d;
+}
+static inline void niat_dict_free(NiatDict* d) {
+    if (!d) return;
+    if (d->data) {
+        for (size_t i = 0; i < d->cap; i++) {
+            if (!d->data[i].used) continue;
+            if (!d->data[i].key_sso && d->data[i].key) free(d->data[i].key);
+            if (d->data[i].is_str && d->data[i].str_val) free(d->data[i].str_val);
+        }
+        free(d->data);
+        d->data = NULL;
+    }
+    if (d->arr_num) { free(d->arr_num); d->arr_num = NULL; }
+    if (d->arr_used) { free(d->arr_used); d->arr_used = NULL; }
+    d->cap = 0;
+    d->len = 0;
+    d->hash_len = 0;
+    d->arr_len = 0;
+    d->arr_cap = 0;
+}
+static inline void niat_dict_hash_del(NiatDict* d, const char* k) {
+    if (!k || d->cap == 0 || d->hash_len == 0) return;
+    size_t klen = 0;
+    unsigned long long h = niat_dict_hash_len(k, &klen);
+    size_t mask = d->cap - 1;
+    size_t idx = (size_t)(h & mask);
+    while (d->data[idx].used) {
+        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
+            if (!d->data[idx].key_sso && d->data[idx].key) free(d->data[idx].key);
+            if (d->data[idx].is_str && d->data[idx].str_val) free(d->data[idx].str_val);
+            d->hash_len--;
+            d->len--;
+            size_t hole = idx;
+            size_t cur = (hole + 1) & mask;
+            while (d->data[cur].used) {
+                size_t nat = (size_t)(d->data[cur].hash & mask);
+                if (((cur - nat) & mask) >= ((cur - hole) & mask)) {
+                    d->data[hole] = d->data[cur];
+                    hole = cur;
+                }
+                cur = (cur + 1) & mask;
+            }
+            memset(&d->data[hole], 0, sizeof(NiatDictEntry));
+            return;
+        }
+        idx = (idx + 1) & mask;
+    }
 }
 static inline void niat_dict_set_num(NiatDict* d, const char* k, double v);
 static inline char* niat_dict_get_str(const NiatDict* d, const char* k);
 static inline char* niat_str_long(long v);
+static inline int niat_dict_has_str(const NiatDict* d, const char* k) {
+    if (!k) return 0;
+    size_t aidx = 0;
+    if (d->arr_len > 0 && niat_dict_parse_canon_cstr(k, d->arr_cap, &aidx) && d->arr_used[aidx]) {
+        return 1;
+    }
+    if (d->cap == 0 || d->hash_len == 0) return 0;
+    size_t klen = 0;
+    unsigned long long h = niat_dict_hash_len(k, &klen);
+    size_t mask = d->cap - 1;
+    size_t idx = (size_t)(h & mask);
+    while (d->data[idx].used) {
+        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) return 1;
+        idx = (idx + 1) & mask;
+    }
+    return 0;
+}
 static inline void niat_dict_set_int_num(NiatDict* d, long k, double v) {
-    if (k >= 0 && k < 1048576L) {
+    size_t max_step = d->arr_cap ? (d->arr_cap * 2u) : 1024u;
+    if (max_step > 262144u) max_step = 262144u;
+    if (k >= 0 && (size_t)k < max_step) {
         size_t idx = (size_t)k;
         if (idx >= d->arr_cap) {
-            size_t nc = d->arr_cap ? d->arr_cap : 64;
-            while (nc <= idx) nc *= 2;
-            d->arr_num = (double*)realloc(d->arr_num, nc * sizeof(double));
-            d->arr_used = (unsigned char*)realloc(d->arr_used, nc);
-            if (!d->arr_num || !d->arr_used) exit(1);
+            size_t nc = d->arr_cap ? d->arr_cap : 64u;
+            while (nc <= idx) nc *= 2u;
+            double* nnum = (double*)realloc(d->arr_num, nc * sizeof(double));
+            if (!nnum) exit(1);
+            d->arr_num = nnum;
+            unsigned char* nused = (unsigned char*)realloc(d->arr_used, nc);
+            if (!nused) exit(1);
+            d->arr_used = nused;
             memset(d->arr_used + d->arr_cap, 0, nc - d->arr_cap);
             d->arr_cap = nc;
         }
-        if (!d->arr_used[idx]) { d->arr_used[idx] = 1; d->len++; }
+        if (!d->arr_used[idx]) {
+            if (d->hash_len > 0) niat_dict_hash_del(d, niat_str_long(k));
+            d->arr_used[idx] = 1;
+            d->arr_len++;
+            d->len++;
+        }
         d->arr_num[idx] = v;
         return;
     }
@@ -695,11 +806,13 @@ static inline char* niat_dict_get_int_str(const NiatDict* d, long k) {
     if (k >= 0 && (size_t)k < d->arr_cap && d->arr_used[k]) {
         return (char*)niat_str_auto(d->arr_num[k]);
     }
+    if (d->cap == 0 || d->hash_len == 0) return "";
     return niat_dict_get_str(d, niat_str_long(k));
 }
 static inline int niat_dict_has_int(const NiatDict* d, long k) {
     if (k >= 0 && (size_t)k < d->arr_cap && d->arr_used[k]) return 1;
-    return niat_dict_get_str(d, niat_str_long(k))[0] != '\0';
+    if (d->cap == 0 || d->hash_len == 0) return 0;
+    return niat_dict_has_str(d, niat_str_long(k));
 }
 
 static inline void niat_dict_grow(NiatDict* d) {
@@ -720,56 +833,88 @@ static inline void niat_dict_grow(NiatDict* d) {
 
 static inline void niat_dict_set_str(NiatDict* d, const char* k, const char* v) {
     if (!k) k = "";
-    if ((size_t)(d->len + 1) * 10 >= d->cap * 7) niat_dict_grow(d);
+    size_t aidx = 0;
+    if (d->arr_len > 0 && niat_dict_parse_canon_cstr(k, d->arr_cap, &aidx) && d->arr_used[aidx]) {
+        d->arr_used[aidx] = 0;
+        d->arr_len--;
+        d->len--;
+    }
     size_t klen = 0;
     unsigned long long h = niat_dict_hash_len(k, &klen);
+    if (d->cap > 0) {
+        size_t mask = d->cap - 1;
+        size_t idx = (size_t)(h & mask);
+        while (d->data[idx].used) {
+            if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
+                char* copy = strdup(v ? v : "");
+                if (!copy) exit(1);
+                if (d->data[idx].is_str && d->data[idx].str_val) free(d->data[idx].str_val);
+                d->data[idx].str_val = copy;
+                d->data[idx].is_str = 1;
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+    if (d->cap == 0 || (d->hash_len + 1) * 10 >= d->cap * 7) niat_dict_grow(d);
     size_t mask = d->cap - 1;
     size_t idx = (size_t)(h & mask);
-    while (d->data[idx].used) {
-        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
-            if (d->data[idx].is_str && d->data[idx].str_val) free(d->data[idx].str_val);
-            d->data[idx].str_val = strdup(v ? v : "");
-            d->data[idx].is_str = 1;
-            return;
-        }
-        idx = (idx + 1) & mask;
-    }
+    while (d->data[idx].used) idx = (idx + 1) & mask;
     niat_dict_key_set(&d->data[idx], k, klen);
-    d->data[idx].str_val = strdup(v ? v : "");
+    char* copy = strdup(v ? v : "");
+    if (!copy) exit(1);
+    d->data[idx].str_val = copy;
     d->data[idx].hash = h;
     d->data[idx].is_str = 1;
     d->data[idx].used = 1;
+    d->hash_len++;
     d->len++;
 }
 
 static inline void niat_dict_set_num(NiatDict* d, const char* k, double v) {
     if (!k) k = "";
-    if ((size_t)(d->len + 1) * 10 >= d->cap * 7) niat_dict_grow(d);
+    size_t aidx = 0;
+    if (d->arr_len > 0 && niat_dict_parse_canon_cstr(k, d->arr_cap, &aidx) && d->arr_used[aidx]) {
+        d->arr_num[aidx] = v;
+        return;
+    }
     size_t klen = 0;
     unsigned long long h = niat_dict_hash_len(k, &klen);
+    if (d->cap > 0) {
+        size_t mask = d->cap - 1;
+        size_t idx = (size_t)(h & mask);
+        while (d->data[idx].used) {
+            if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
+                if (d->data[idx].is_str && d->data[idx].str_val) free(d->data[idx].str_val);
+                d->data[idx].str_val = NULL;
+                d->data[idx].num_val = v;
+                d->data[idx].is_str = 0;
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+    if (d->cap == 0 || (d->hash_len + 1) * 10 >= d->cap * 7) niat_dict_grow(d);
     size_t mask = d->cap - 1;
     size_t idx = (size_t)(h & mask);
-    while (d->data[idx].used) {
-        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
-            if (d->data[idx].is_str && d->data[idx].str_val) free(d->data[idx].str_val);
-            d->data[idx].str_val = NULL;
-            d->data[idx].num_val = v;
-            d->data[idx].is_str = 0;
-            return;
-        }
-        idx = (idx + 1) & mask;
-    }
+    while (d->data[idx].used) idx = (idx + 1) & mask;
     niat_dict_key_set(&d->data[idx], k, klen);
     d->data[idx].str_val = NULL;
     d->data[idx].num_val = v;
     d->data[idx].hash = h;
     d->data[idx].is_str = 0;
     d->data[idx].used = 1;
+    d->hash_len++;
     d->len++;
 }
 
 static inline char* niat_dict_get_str(const NiatDict* d, const char* k) {
-    if (!k || d->cap == 0) return "";
+    if (!k) return "";
+    size_t aidx = 0;
+    if (d->arr_len > 0 && niat_dict_parse_canon_cstr(k, d->arr_cap, &aidx) && d->arr_used[aidx]) {
+        return (char*)niat_str_auto(d->arr_num[aidx]);
+    }
+    if (d->cap == 0 || d->hash_len == 0) return "";
     size_t klen = 0;
     unsigned long long h = niat_dict_hash_len(k, &klen);
     size_t mask = d->cap - 1;
@@ -864,6 +1009,46 @@ def _split_call_args(arg_str):
     if last or args:
         args.append(last)
     return args
+
+_NIAT_CALL_KEYWORDS = {
+    "jika", "lain", "selama", "untuk", "ulangi", "tampil",
+    "kembali", "tugas", "impor", "import", "coba", "tangkap", "simpan",
+    "if", "else", "elif", "while", "for", "return", "print", "def", "try", "catch", "except",
+}
+
+def _parse_top_call(text):
+    s = text.strip()
+    m = re.match(r'^([A-Za-z_]\w*)\(', s)
+    if not m or m.group(1) in _NIAT_CALL_KEYWORDS:
+        return None
+    name = m.group(1)
+    start = m.end() - 1
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(s)):
+        ch = s[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == '\\':
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth == 0:
+                    if i == len(s) - 1:
+                        return name, s[start + 1 : i]
+                    return None
+                if depth < 0:
+                    return None
+    return None
 
 def _extract_calls_in_line(line, target_name):
     calls = []
@@ -1891,8 +2076,8 @@ def transpile_ke_c(kode):
                 out.append(f"{indent}}}")
                 idx = pos_selesai + 1
 
-            elif re.match(r'^(\w+)\(([^)]*)\)$', baris):
-                out.append(f"{indent}{baris};")
+            elif _parse_top_call(baris) is not None:
+                out.append(f"{indent}{preprocess_expr(baris, list_lens, var_types, func_ret_types)};")
                 idx += 1
 
             elif re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris):
@@ -2011,11 +2196,11 @@ def transpile_ke_c(kode):
                         out.append(f"{indent}{kiri} = {kanan_p};")
                 idx += 1
             else:
-                idx += 1
+                raise SyntaxError(f"[Niat Error] Baris {idx+1} tidak dikenali (legacy): {baris}")
 
     prescan_vars, prescan_fn_str_params, prescan_fn_float_params, prescan_fn_ret = _prescan_program()
     kompilasi_blok(0, len(baris_list), main_c, global_types, "    ", True)
-    free_stmts = [f"    free({v});" for v, t in global_types.items() if t in ("list_double", "list_str")]
+    free_stmts = [f"    free({v});" for v, t in global_types.items() if t in ("list_double", "list_str")] + [f"    niat_dict_free(&{v});" for v, t in global_types.items() if t == "dict"]
     free_block = ("\n" + "\n".join(free_stmts)) if free_stmts else ""
     kode_c = C_RUNTIME + "\n" + "\n".join(funcs_c) + "\nint main(int argc, char** argv) {\n    _niat_argc = argc; _niat_argv = argv;\n" + "\n".join(main_c) + free_block + "\n    return 0;\n}\n"
     return kode_c
@@ -2024,7 +2209,11 @@ def build_niat(file_nt, keep_c=False):
     kode = proses_impor(file_nt)
     base = os.path.splitext(os.path.basename(file_nt))[0]
     file_c = base + ".c"
-    kode_c = transpile_ke_c(kode)
+    try:
+        kode_c = transpile_ke_c(kode)
+    except SyntaxError as e:
+        print(e)
+        sys.exit(1)
     with open(file_c, 'w', encoding='utf-8') as f:
         f.write(kode_c)
 

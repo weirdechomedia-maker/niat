@@ -51,6 +51,8 @@ def main():
             ("five_promoted_doubles", 'a = 0\nb = 0\nc = 0\nd = 0\ne = 0\nf = 1 / 2\na = a + f\nb = b + f * 2\nc = c + f * 3\nd = d + f * 4\ne = e + f * 5\ntampil "{a} {b} {c} {d} {e}"\n'),
             ("impor_stdlib_id", 'impor "matematika"\ntampil tambah(10, 5)\ntampil kuadrat(4)\n'),
             ("import_stdlib_en", 'import "matematika"\nprint kali(3, 7)\n'),
+            ("nested_call_all", 'tugas f(x)\n    tampil x\n    kembali x + 1\nselesai\ntugas tambah2(a, b)\n    kembali a + b\nselesai\nf(1)\nf(f(1))\ny = f(f(1))\ntampil y\nz = 10 + f(f(2))\ntampil z\nw = tambah2(f(1), f(2))\ntampil w\n'),
+            ("dict_int_str_sparse", 'd = {}\nd[5] = 10\nd[5] = 25\nd[1000000] = 42\nd["nama"] = "niat"\nd["kosong"] = ""\ntampil d[5]\ntampil d[1000000]\ntampil d["nama"]\ntampil "E:" + d["kosong"] + "|"\n'),
         ]
         passed = 0
         for name, code in cases:

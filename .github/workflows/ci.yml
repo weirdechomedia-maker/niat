@@ -37,3 +37,6 @@ jobs:
 
       - name: Run rustc-style diagnostics test suite
         run: python3 tests/test_diagnostics.py
+
+      - name: Run C runtime & legacy regression test suite
+        run: python3 tests/test_runtime.py
