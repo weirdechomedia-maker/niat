@@ -609,6 +609,9 @@ typedef struct {
     NiatDictEntry* data;
     size_t cap;
     long len;
+    double* arr_num;
+    unsigned char* arr_used;
+    size_t arr_cap;
 } NiatDict;
 
 static inline unsigned long long niat_dict_hash(const char* s) {
@@ -622,10 +625,36 @@ static inline unsigned long long niat_dict_hash(const char* s) {
 
 static inline NiatDict niat_dict_new(void) {
     NiatDict d;
-    d.data = NULL;
-    d.cap = 0;
-    d.len = 0;
+    d.data = NULL; d.cap = 0; d.len = 0;
+    d.arr_num = NULL; d.arr_used = NULL; d.arr_cap = 0;
     return d;
+}
+static inline void niat_dict_set_num(NiatDict* d, const char* k, double v);
+static inline char* niat_dict_get_str(const NiatDict* d, const char* k);
+static inline char* niat_str_long(long v);
+static inline void niat_dict_set_int_num(NiatDict* d, long k, double v) {
+    if (k >= 0 && k < 1048576L) {
+        size_t idx = (size_t)k;
+        if (idx >= d->arr_cap) {
+            size_t nc = d->arr_cap ? d->arr_cap : 64;
+            while (nc <= idx) nc *= 2;
+            d->arr_num = (double*)realloc(d->arr_num, nc * sizeof(double));
+            d->arr_used = (unsigned char*)realloc(d->arr_used, nc);
+            if (!d->arr_num || !d->arr_used) exit(1);
+            memset(d->arr_used + d->arr_cap, 0, nc - d->arr_cap);
+            d->arr_cap = nc;
+        }
+        if (!d->arr_used[idx]) { d->arr_used[idx] = 1; d->len++; }
+        d->arr_num[idx] = v;
+        return;
+    }
+    niat_dict_set_num(d, niat_str_long(k), v);
+}
+static inline char* niat_dict_get_int_str(const NiatDict* d, long k) {
+    if (k >= 0 && (size_t)k < d->arr_cap && d->arr_used[k]) {
+        return (char*)niat_str_auto(d->arr_num[k]);
+    }
+    return niat_dict_get_str(d, niat_str_long(k));
 }
 
 static inline void niat_dict_grow(NiatDict* d) {
