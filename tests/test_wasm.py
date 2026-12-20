@@ -170,13 +170,195 @@ console.log(`PASS arena_reset      | ${{bytes.length}}B | mem=${{initB}}B | firs
     print(out)
 
 
+def test_fmod_regression(tmp: str) -> None:
+    wasm = os.path.join(tmp, "fmod.wasm")
+    build_wasm("tugas test_fmod(a, b)\n    kembali a % b\nselesai\n", wasm)
+    out = run_node(f"""
+const fs = require("fs");
+const bytes = fs.readFileSync({wasm!r});
+const mod = new WebAssembly.Module(bytes);
+if (WebAssembly.Module.imports(mod).length !== 0) throw new Error("Expected 0 imports");
+const ex = new WebAssembly.Instance(mod, {{}}).exports;
+const refMod = (a, b) => {{
+  if (b === 0) return NaN;
+  let r = a % b;
+  if (r !== 0 && ((r < 0) !== (b < 0))) r += b;
+  return r;
+}};
+const cases = [
+  [-1, 5], [1, -5], [-5, -2], [1e12, 3],
+  [9007199254740994, 3], [1e200, 1e-200], [10, 0], [-1e-20, 1],
+  [0, 5], [-5, 5], [Infinity, 3], [NaN, 3], [3, NaN],
+  [3, Infinity], [-3, Infinity], [1e-323, 5e-324], [1e308, 1e-308]
+];
+for (const [a, b] of cases) {{
+  const got = ex.test_fmod(a, b);
+  const exp = refMod(a, b);
+  const ok = (Number.isNaN(got) && Number.isNaN(exp)) || Object.is(got, exp);
+  if (!ok) throw new Error(`fmod(${{a}}, ${{b}}) got=${{got}} exp=${{exp}}`);
+}}
+console.log(`PASS fmod_regression  | ${{bytes.length}}B | cases=${{cases.length}}/${{cases.length}}`);
+""")
+    print(out)
+
+
+def test_trig_large_range(tmp: str) -> None:
+    wasm = os.path.join(tmp, "trig_large.wasm")
+    build_wasm(
+        "tugas test_sin(x)\n    kembali sin(x)\nselesai\n"
+        "tugas test_cos(x)\n    kembali cos(x)\nselesai\n",
+        wasm,
+    )
+    out = run_node(f"""
+const fs = require("fs");
+const bytes = fs.readFileSync({wasm!r});
+const mod = new WebAssembly.Module(bytes);
+if (WebAssembly.Module.imports(mod).length !== 0) throw new Error("Expected 0 imports");
+const ex = new WebAssembly.Instance(mod, {{}}).exports;
+let maxErr = 0;
+for (const x of [0, Math.PI / 2, 1e6, 1e10, -1e10]) {{
+  const ds = Math.abs(ex.test_sin(x) - Math.sin(x));
+  const dc = Math.abs(ex.test_cos(x) - Math.cos(x));
+  maxErr = Math.max(maxErr, ds, dc);
+  if (!(ds < 1e-13 && dc < 1e-13))
+    throw new Error(`trig(${{x}}) dsin=${{ds}} dcos=${{dc}}`);
+}}
+for (const x of [NaN, Infinity, -Infinity]) {{
+  if (!Number.isNaN(ex.test_sin(x)) || !Number.isNaN(ex.test_cos(x)))
+    throw new Error(`trig(${{x}}) expected NaN`);
+}}
+console.log(`PASS trig_large_range | ${{bytes.length}}B | max_err=${{maxErr.toExponential(2)}} | nan_inf=ok`);
+""")
+    print(out)
+
+
+def test_arena_coalesce_edge(tmp: str) -> None:
+    wasm = os.path.join(tmp, "arena_edge.wasm")
+    build_wasm("tugas noop()\n    kembali 0\nselesai\n", wasm)
+    out = run_node(f"""
+const fs = require("fs");
+const bytes = fs.readFileSync({wasm!r});
+const mod = new WebAssembly.Module(bytes);
+if (WebAssembly.Module.imports(mod).length !== 0) throw new Error("Expected 0 imports");
+
+// 1. Free-coalesced spanning mark
+{{
+  const I = new WebAssembly.Instance(mod, {{}}).exports;
+  const s0 = I.alloc_f64(4);
+  new Float64Array(I.memory.buffer, s0, 4).set([11, 22, 33, 44]);
+  const a = I.alloc_f64(16);
+  const m = I.arena_mark();
+  const b = I.alloc_f64(16);
+  I.free_f64(a, 16);
+  I.free_f64(b, 16);
+  I.alloc_f64(64);
+  I.arena_reset(m);
+  if (Array.from(new Float64Array(I.memory.buffer, s0, 4)).join(",") !== "11,22,33,44")
+    throw new Error("free-coalesce corrupted s0");
+  const d = I.alloc_f64(16), e = I.alloc_f64(16), f = I.alloc_f64(16);
+  if (new Set([s0, d, e, f]).size !== 4)
+    throw new Error(`free-coalesce overlap: ${{s0}},${{d}},${{e}},${{f}}`);
+  new Float64Array(I.memory.buffer, e, 16).fill(123);
+  new Float64Array(I.memory.buffer, f, 16).fill(999);
+  if (new Float64Array(I.memory.buffer, e, 16)[0] !== 123)
+    throw new Error("free-coalesce payload clobbered");
+}}
+
+// 2. Used-coalesced spanning mark (exact fit)
+{{
+  const I = new WebAssembly.Instance(mod, {{}}).exports;
+  const s0 = I.alloc_f64(4);
+  new Float64Array(I.memory.buffer, s0, 4).set([55, 66, 77, 88]);
+  const a = I.alloc_f64(16);
+  const m = I.arena_mark();
+  const b = I.alloc_f64(16);
+  I.free_f64(a, 16);
+  I.free_f64(b, 16);
+  const c = I.alloc_f64(34);
+  new Float64Array(I.memory.buffer, c, 34).fill(777);
+  I.arena_reset(m);
+  const g = I.alloc_f64(16);
+  new Float64Array(I.memory.buffer, g, 16).fill(888);
+  if (Array.from(new Float64Array(I.memory.buffer, s0, 4)).join(",") !== "55,66,77,88")
+    throw new Error("used-exact corrupted s0");
+  if (new Float64Array(I.memory.buffer, c, 34)[20] !== 777 || g < c + 34 * 8 + 16)
+    throw new Error(`used-exact overlap: c=${{c}} g=${{g}}`);
+}}
+
+// 3. Used-coalesced spanning mark (split)
+{{
+  const I = new WebAssembly.Instance(mod, {{}}).exports;
+  const a = I.alloc_f64(16);
+  const m = I.arena_mark();
+  const b = I.alloc_f64(16);
+  I.free_f64(a, 16);
+  I.free_f64(b, 16);
+  const c = I.alloc_f64(20);
+  new Float64Array(I.memory.buffer, c, 20).fill(4321);
+  I.arena_reset(m);
+  const g = I.alloc_f64(16);
+  new Float64Array(I.memory.buffer, g, 16).fill(9876);
+  if (new Float64Array(I.memory.buffer, c, 20)[19] !== 4321 || g < c + 20 * 8 + 16)
+    throw new Error(`used-split overlap: c=${{c}} g=${{g}}`);
+}}
+
+// 4. Nested marks + bogus mark inside free header
+{{
+  const I = new WebAssembly.Instance(mod, {{}}).exports;
+  const m0 = I.arena_mark();
+  const p = I.alloc_f64(8);
+  new Float64Array(I.memory.buffer, p, 8).fill(321);
+  const m1 = I.arena_mark();
+  const q = I.alloc_f64(8);
+  I.arena_reset(m1);
+  const r = I.alloc_f64(8);
+  if (q !== r || new Float64Array(I.memory.buffer, p, 8)[0] !== 321)
+    throw new Error("nested reset mismatch");
+  I.free_f64(r, 8);
+  I.arena_reset(r - 12);
+  if (new Float64Array(I.memory.buffer, p, 8)[0] !== 321)
+    throw new Error("bogus header mark corrupted p");
+  const t = I.alloc_f64(8);
+  if (t < p + 8 * 8 + 16) throw new Error(`bogus header mark overlap: p=${{p}} t=${{t}}`);
+  I.arena_reset(m0);
+  if (I.alloc_f64(8) !== p) throw new Error("outer reset mismatch");
+}}
+
+console.log(`PASS arena_coalesce   | ${{bytes.length}}B | free=ok | used_exact=ok | used_split=ok | nested=ok`);
+""")
+    print(out)
+
+
+def test_alloc_overflow(tmp: str) -> None:
+    wasm = os.path.join(tmp, "overflow.wasm")
+    build_wasm("tugas noop()\n    kembali 0\nselesai\n", wasm)
+    out = run_node(f"""
+const fs = require("fs");
+const bytes = fs.readFileSync({wasm!r});
+const mod = new WebAssembly.Module(bytes);
+if (WebAssembly.Module.imports(mod).length !== 0) throw new Error("Expected 0 imports");
+const {{ alloc_f64, memory }} = new WebAssembly.Instance(mod, {{}}).exports;
+const initB = memory.buffer.byteLength;
+for (const n of [0, 0x1fffe001, 0x20000000, 0xffffffff]) {{
+  if (alloc_f64(n) !== 0) throw new Error(`Expected 0 for alloc_f64(${{n}})`);
+}}
+if (memory.buffer.byteLength !== initB) throw new Error("Memory grew on invalid alloc");
+console.log(`PASS alloc_overflow   | ${{bytes.length}}B | mem=${{initB}}B | guards=ok`);
+""")
+    print(out)
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         test_allocator_stress(tmp)
         test_math_accuracy(tmp)
         test_prime_parity(tmp)
         test_arena_reset(tmp)
-    print("ALL WASM TESTS PASSED (4/4)")
+        test_fmod_regression(tmp)
+        test_trig_large_range(tmp)
+        test_arena_coalesce_edge(tmp)
+        test_alloc_overflow(tmp)
+    print("ALL WASM TESTS PASSED (8/8)")
 
 
 if __name__ == "__main__":
