@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>NIAT ASTRO v3 — Telemetry &amp; Limit Test (.wasm)</title>
+<style>
+  :root {
+    --bg: #0b0f19;
+    --card: #111827;
+    --card2: #0f1623;
+    --line: #1f293d;
+    --em: #10b981;
+    --cy: #22d3ee;
+    --am: #f59e0b;
+    --or: #f97316;
+    --rd: #ef4444;
+    --vi: #a855f7;
+    --tx: #f8fafc;
+    --mu: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--tx);
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 8px 10px 28px;
+    gap: 8px;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 820px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .top {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+  }
+  .title-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .title { font-weight: 800; letter-spacing: 0.05em; color: var(--em); }
+  .hud-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .hud-group { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .pill {
+    background: var(--card);
+    border: 1px solid var(--line);
+    padding: 3px 7px;
+    border-radius: 999px;
+    color: var(--tx);
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .pill.em { border-color: var(--em); color: var(--em); }
+  .pill.cy { border-color: var(--cy); color: var(--cy); }
+  .pill.am { border-color: var(--am); color: var(--am); }
+  .pill.or { border-color: var(--or); color: var(--or); }
+  .pill.rd { border-color: var(--rd); color: var(--rd); }
+  .btn-sm {
+    background: var(--card);
+    color: var(--tx);
+    border: 1px solid var(--line);
+    padding: 3px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .btn-sm.active { border-color: var(--em); color: var(--em); background: rgba(16,185,129,0.12); }
+  .btn-sm.warn.active { border-color: var(--or); color: var(--or); background: rgba(249,115,22,0.12); }
+  .btn-sm.danger { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+  .strip {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+  }
+  .mini {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 4px 5px;
+    text-align: center;
+  }
+  .mini .k { font-size: 9px; color: var(--mu); display: block; letter-spacing: 0.04em; }
+  .mini .v { font-size: 11px; font-weight: 700; }
+  .stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+    touch-action: none;
+  }
+  canvas#c {
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: var(--bg);
+    cursor: crosshair;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(11, 15, 25, 0.78);
+    backdrop-filter: blur(4px);
+    text-align: center;
+    padding: 16px;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h1 { font-size: clamp(24px, 6vw, 44px); letter-spacing: 0.08em; }
+  .overlay h1 span { color: var(--em); }
+  .overlay p { color: var(--mu); font-size: 12.5px; max-width: 440px; line-height: 1.45; }
+  .legend { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; font-family: ui-monospace, monospace; font-size: 10.5px; }
+  .play {
+    background: var(--em);
+    color: #052e16;
+    font-weight: 800;
+    border: none;
+    padding: 10px 26px;
+    font-size: 14px;
+    border-radius: 9px;
+    cursor: pointer;
+    letter-spacing: 0.05em;
+  }
+  .hint { color: var(--mu); font-size: 10.5px; font-family: ui-monospace, monospace; }
+
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .panel summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 8px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 11.5px;
+    font-weight: 700;
+    user-select: none;
+    background: var(--card2);
+  }
+  .panel summary::-webkit-details-marker { display: none; }
+  .panel summary .left { display: flex; align-items: center; gap: 6px; }
+  .panel summary .chev { color: var(--mu); transition: transform 0.15s; display: inline-block; width: 12px; }
+  .panel[open] summary .chev { transform: rotate(90deg); color: var(--em); }
+  .panel-body {
+    padding: 9px 10px 11px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 11px;
+  }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+  .stat {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 5px 7px;
+  }
+  .stat .k { color: var(--mu); font-size: 9px; display: block; }
+  .stat .v { font-size: 12px; font-weight: 700; margin-top: 1px; display: block; }
+  .bar-row { display: flex; flex-direction: column; gap: 3px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 10px; color: var(--mu); }
+  .bar-head b { color: var(--tx); }
+  .track { height: 7px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .fill { height: 100%; background: var(--em); transition: width 0.08s linear; }
+  .fill.cy { background: var(--cy); }
+  .fill.am { background: var(--am); }
+  .fill.or { background: var(--or); }
+  .fill.rd { background: var(--rd); }
+  .fill.vi { background: var(--vi); }
+  canvas.spark {
+    width: 100%;
+    height: 60px;
+    display: block;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+  }
+  .seg-bar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+  .seg-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 9.5px; color: var(--mu); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 3px; vertical-align: middle; }
+  .btns { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; font-size: 9.5px; color: var(--cy); }
+  .crit-list { display: flex; flex-direction: column; gap: 4px; }
+  .crit-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--em);
+    border-radius: 6px;
+    padding: 4px 7px;
+    font-size: 10px;
+  }
+  .crit-item.warn { border-left-color: var(--am); color: #fde68a; }
+  .crit-item.crit { border-left-color: var(--rd); color: #fca5a5; }
+  .log {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 6px 7px;
+    max-height: 112px;
+    overflow-y: auto;
+    font-size: 9.5px;
+    line-height: 1.45;
+    color: var(--mu);
+  }
+  .log div.warn { color: var(--am); }
+  .log div.crit { color: var(--rd); }
+  .log div.info { color: var(--em); }
+  .bench-out {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 7px 8px;
+    font-size: 10.5px;
+    color: var(--cy);
+    white-space: pre-wrap;
+    line-height: 1.45;
+  }
+  .note { color: var(--mu); font-size: 9.5px; line-height: 1.4; }
+  .copy-ok { color: var(--em); font-size: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Header -->
+  <div class="top">
+    <div class="title-row">
+      <div class="title">NIAT ASTRO <span style="color:var(--mu);font-weight:400">v3</span> <span id="wasmInfo" style="color:var(--mu);font-weight:400">loading...</span></div>
+      <span class="pill em" id="hudWeapon">SHOT 1/5</span>
+    </div>
+    <div class="hud-row">
+      <div class="hud-group">
+        <span class="pill" id="hudScore">SKOR 0</span>
+        <span class="pill" id="hudBest">BEST 0</span>
+        <span class="pill" id="hudWave">W1</span>
+      </div>
+      <div class="hud-group">
+        <button class="btn-sm active" id="btnSfx">SFX: ON</button>
+        <button class="btn-sm active" id="btnAim">AIM: AUTO</button>
+      </div>
+    </div>
+    <div class="strip">
+      <div class="mini"><span class="k">FPS</span><span class="v" id="mFps" style="color:var(--em)">--</span></div>
+      <div class="mini"><span class="k">STEP</span><span class="v" id="mStep">--</span></div>
+      <div class="mini"><span class="k">LOAD</span><span class="v" id="mLoad">--</span></div>
+      <div class="mini"><span class="k">ENT</span><span class="v" id="mEnt">0</span></div>
+      <div class="mini"><span class="k">STATE</span><span class="v" id="mState" style="color:var(--em)">OK</span></div>
+    </div>
+  </div>
+
+  <!-- Game Arena -->
+  <div class="stage">
+    <canvas id="c" width="800" height="600"></canvas>
+    <div class="overlay" id="ov">
+      <h1 id="ovTitle">NIAT <span>ASTRO</span></h1>
+      <p id="ovSub">Freestanding <b>game.nt → .wasm</b> (0 libc, 0 import). Kapasitas stress test: 320 peluru, 256 musuh, 512 partikel.</p>
+      <div class="legend">
+        <span class="pill em">+ MULTI (MAX 5)</span>
+        <span class="pill cy">L LASER</span>
+        <span class="pill or">B BLAST</span>
+      </div>
+      <button class="play" id="btnPlay">MAIN SEKARANG</button>
+      <div class="hint">Desktop: WASD/Panah + Space/Klik • HP: Drag layar</div>
+    </div>
+  </div>
+
+  <!-- Accordion Controls -->
+  <div class="toolbar">
+    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+      <button class="btn-sm" id="btnOpenAll">Buka Semua</button>
+      <button class="btn-sm" id="btnCloseAll">Tutup Semua</button>
+      <button class="btn-sm" id="btnResetStats">Reset Peak</button>
+    </div>
+    <span class="pill" id="liveBadge">6 PANEL TELEMETRI</span>
+  </div>
+
+  <!-- 1. FPS & Frame Time -->
+  <details class="panel" open>
+    <summary>
+      <span class="left"><span class="chev">▸</span>FPS &amp; FRAME TIME</span>
+      <span class="pill em" id="sumFps">-- fps</span>
+    </summary>
+    <div class="panel-body">
+      <div class="grid4">
+        <div class="stat"><span class="k">NOW</span><span class="v" id="sFpsNow">--</span></div>
+        <div class="stat"><span class="k">AVG (60f)</span><span class="v" id="sFpsAvg">--</span></div>
+        <div class="stat"><span class="k">MIN</span><span class="v" id="sFpsMin">--</span></div>
+        <div class="stat"><span class="k">MAX</span><span class="v" id="sFpsMax">--</span></div>
+      </div>
+      <div class="grid3">
+        <div class="stat"><span class="k">FRAME MS</span><span class="v" id="sFrameMs">--</span></div>
+        <div class="stat"><span class="k">WORST MS</span><span class="v" id="sWorstMs">--</span></div>
+        <div class="stat"><span class="k">TOTAL FRAMES</span><span class="v" id="sFrames">0</span></div>
+      </div>
+      <canvas class="spark" id="sparkFps" width="380" height="60"></canvas>
+      <div class="note">Garis putus hijau = 16.7 ms (60 fps) • Garis oranye = 33.3 ms (30 fps). Grafik bergerak real-time.</div>
+    </div>
+  </details>
+
+  <!-- 2. RAM & Memori Wasm -->
+  <details class="panel" open>
+    <summary>
+      <span class="left"><span class="chev">▸</span>RAM &amp; MEMORI WASM</span>
+      <span class="pill cy" id="sumRam">-- KB</span>
+    </summary>
+    <div class="panel-body">
+      <div class="grid3">
+        <div class="stat"><span class="k">WASM LINEAR</span><span class="v" id="sWasmMem">--</span></div>
+        <div class="stat"><span class="k">STATE BUF</span><span class="v" id="sStateBuf">62.4 KB</span></div>
+        <div class="stat"><span class="k">RUNTIME ALLOC</span><span class="v" style="color:var(--em)">0 / frame</span></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-head"><span>Peta Flat Buffer (`Float64Array`, 7.984 slot)</span><b id="sBufBytes">63.872 B</b></div>
+        <div class="seg-bar">
+          <div style="width:0.6%;background:#f8fafc" title="Header & Telemetry"></div>
+          <div style="width:28.1%;background:var(--em)" title="Bullets 320x7"></div>
+          <div style="width:25.7%;background:var(--or)" title="Enemies 256x8"></div>
+          <div style="width:2.4%;background:var(--cy)" title="Powerups 32x6"></div>
+          <div style="width:4.8%;background:var(--vi)" title="Rings 64x6"></div>
+          <div style="width:38.4%;background:var(--am)" title="Particles 512x6"></div>
+        </div>
+        <div class="seg-legend">
+          <span><i class="dot" style="background:var(--em)"></i>Bullets 17.5 KB</span>
+          <span><i class="dot" style="background:var(--or)"></i>Enemies 16.0 KB</span>
+          <span><i class="dot" style="background:var(--am)"></i>Particles 24.0 KB</span>
+          <span><i class="dot" style="background:var(--vi)"></i>Rings 3.0 KB</span>
+          <span><i class="dot" style="background:var(--cy)"></i>PU 1.5 KB</span>
+        </div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-head"><span>JS Heap (Browser)</span><b id="sJsHeap">mengecek...</b></div>
+        <div class="track"><div class="fill cy" id="barHeap" style="width:0%"></div></div>
+      </div>
+    </div>
+  </details>
+
+  <!-- 3. Load, CPU & Entitas -->
+  <details class="panel" open>
+    <summary>
+      <span class="left"><span class="chev">▸</span>LOAD, CPU &amp; ENTITAS</span>
+      <span class="pill" id="sumLoad">0% budget</span>
+    </summary>
+    <div class="panel-body">
+      <div class="grid4">
+        <div class="stat"><span class="k">WASM STEP</span><span class="v" id="sStepUs">--</span></div>
+        <div class="stat"><span class="k">PEAK STEP</span><span class="v" id="sPeakStep">--</span></div>
+        <div class="stat"><span class="k">RENDER JS</span><span class="v" id="sRenderMs">--</span></div>
+        <div class="stat"><span class="k">COLL/FRAME</span><span class="v" id="sChecks">0</span></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-head"><span>Budget Frame 60fps (16.67 ms = Wasm + Canvas)</span><b id="sBudgetTxt">0%</b></div>
+        <div class="track"><div class="fill" id="barBudget" style="width:0%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-head"><span>Peluru Aktif</span><b id="bText">0 / 320</b></div>
+        <div class="track"><div class="fill" id="bBar" style="width:0%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-head"><span>Musuh Aktif</span><b id="eText">0 / 256</b></div>
+        <div class="track"><div class="fill or" id="eBar" style="width:0%"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-head"><span>Partikel Aktif</span><b id="pText">0 / 512</b></div>
+        <div class="track"><div class="fill am" id="pBar" style="width:0%"></div></div>
+      </div>
+      <div class="grid2">
+        <div class="bar-row">
+          <div class="bar-head"><span>Power-Up</span><b id="puText">0 / 32</b></div>
+          <div class="track"><div class="fill cy" id="puBar" style="width:0%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>Shockwave Rings</span><b id="rText">0 / 64</b></div>
+          <div class="track"><div class="fill vi" id="rBar" style="width:0%"></div></div>
+        </div>
+      </div>
+      <div class="grid4">
+        <div class="stat"><span class="k">KILLS</span><span class="v" id="sKills">0</span></div>
+        <div class="stat"><span class="k">SHOTS</span><span class="v" id="sShots">0</span></div>
+        <div class="stat"><span class="k">SPEED MAX</span><span class="v" id="sMaxSpd">0 px/s</span></div>
+        <div class="stat"><span class="k">PICKUPS</span><span class="v" id="sPickups">0</span></div>
+      </div>
+    </div>
+  </details>
+
+  <!-- 4. Critical & Diagnostics -->
+  <details class="panel" open>
+    <summary>
+      <span class="left"><span class="chev">▸</span>CRITICAL &amp; DIAGNOSTIK</span>
+      <span class="pill em" id="sumCrit">OK</span>
+    </summary>
+    <div class="panel-body">
+      <div class="crit-list">
+        <div class="crit-item" id="cFrame"><span>Frame Drop (&gt;20ms warn / &gt;33ms crit)</span><b id="cvFrame">OK</b></div>
+        <div class="crit-item" id="cStep"><span>Wasm Step Load (&gt;4ms warn / &gt;10ms crit)</span><b id="cvStep">OK</b></div>
+        <div class="crit-item" id="cPool"><span>Pool Overflow / Dropped Entities</span><b id="cvPool">0 / 0 / 0</b></div>
+        <div class="crit-item" id="cPress"><span>Tekanan Pool Maks (&gt;75% / &gt;92%)</span><b id="cvPress">0%</b></div>
+        <div class="crit-item" id="cHp"><span>Kondisi Kapal &amp; Senjata</span><b id="cvHp">HP 3/3</b></div>
+      </div>
+      <div class="note">Log kejadian terbaru (max 12 entri):</div>
+      <div class="log" id="eventLog"><div class="info">[init] Menunggu inisialisasi Wasm...</div></div>
+    </div>
+  </details>
+
+  <!-- 5. Tes Limit / Stress Test -->
+  <details class="panel" open>
+    <summary>
+      <span class="left"><span class="chev">▸</span>TES LIMIT (STRESS TEST)</span>
+      <span class="pill or" id="sumStress">READY</span>
+    </summary>
+    <div class="panel-body">
+      <div class="btns">
+        <button class="btn-sm" id="btnGod">God Mode: OFF</button>
+        <button class="btn-sm warn" id="btnAutoStress">Auto Stress: OFF</button>
+        <button class="btn-sm active" id="btnGlow">Glow: AUTO</button>
+      </div>
+      <div class="btns">
+        <button class="btn-sm" id="btnAdd25">+25 Musuh</button>
+        <button class="btn-sm" id="btnAdd100">+100 Musuh</button>
+        <button class="btn-sm" id="btnAddPart">+300 Partikel</button>
+        <button class="btn-sm" id="btnW5">Shot 5/5</button>
+        <button class="btn-sm" id="btnLaser">Laser ON</button>
+        <button class="btn-sm" id="btnBlast">Blast ON</button>
+        <button class="btn-sm danger" id="btnClear">Bersihkan Arena</button>
+      </div>
+      <div class="btns">
+        <button class="btn-sm active" id="btnBench">Jalankan Headless Bench (600 frame di Wasm)</button>
+      </div>
+      <div class="bench-out" id="benchOut">Klik tombol di atas untuk menguji kecepatan murni game.nt → .wasm tanpa Canvas rendering (pakai buffer sementara via alloc_f64 lalu free_f64).</div>
+      <div class="note">Tips tes limit di HP: aktifkan <b>God Mode</b> + <b>Auto Stress</b> + <b>Shot 5/5</b> atau <b>Blast ON</b> untuk melihat berapa entitas &amp; collision check/frame sebelum FPS turun.</div>
+    </div>
+  </details>
+
+  <!-- 6. Showcase / Kebutuhan Pamer -->
+  <details class="panel" open>
+    <summary>
+      <span class="left"><span class="chev">▸</span>SHOWCASE / INFO PAMER</span>
+      <span class="pill cy" id="sumShow">ABI READY</span>
+    </summary>
+    <div class="panel-body">
+      <div class="grid3">
+        <div class="stat"><span class="k">BINARY .WASM</span><span class="v" id="shSize">--</span></div>
+        <div class="stat"><span class="k">IMPORTS</span><span class="v" id="shImp" style="color:var(--em)">--</span></div>
+        <div class="stat"><span class="k">GAME VER</span><span class="v" id="shVer">--</span></div>
+      </div>
+      <div class="grid3">
+        <div class="stat"><span class="k">PEAK ENT</span><span class="v" id="shPeakEnt">0</span></div>
+        <div class="stat"><span class="k">PEAK CHECKS</span><span class="v" id="shPeakChk">0</span></div>
+        <div class="stat"><span class="k">CPU THREADS</span><span class="v" id="shCores">--</span></div>
+      </div>
+      <div class="grid2">
+        <div class="stat"><span class="k">DEVICE / VIEWPORT</span><span class="v" id="shView" style="font-size:10px">--</span></div>
+        <div class="stat"><span class="k">HIGH SCORE / WAVE</span><span class="v" id="shBest">0 / W1</span></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-head"><span>Simbol Export ABI Langsung dari Module</span><b id="shExpCnt">0</b></div>
+        <div class="chips" id="shExpList"></div>
+      </div>
+      <div class="btns" style="align-items:center;">
+        <button class="btn-sm active" id="btnCopyShow">Salin Ringkasan Showcase (siap Threads)</button>
+        <span class="copy-ok" id="copyMsg"></span>
+      </div>
+    </div>
+  </details>
+</div>
+
+<script>
+(async () => {
+  const W = 800, H = 600;
+  const CAP_B = 320, CAP_E = 256, CAP_PU = 32, CAP_R = 64, CAP_P = 512;
+  const OFF_B = 48, OFF_E = 2288, OFF_PU = 4336, OFF_R = 4528, OFF_P = 4912;
+
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const spark = document.getElementById("sparkFps");
+  const sctx = spark.getContext("2d");
+  const el = id => document.getElementById(id);
+
+  // Load & inspect Wasm module directly
+  const resp = await fetch("niat_astro.wasm?v=" + Date.now());
+  const bytes = await resp.arrayBuffer();
+  const mod = await WebAssembly.compile(bytes);
+  const imports = WebAssembly.Module.imports(mod);
+  const exportsList = WebAssembly.Module.exports(mod)
+    .map(e => e.name)
+    .filter(n => !n.startsWith("__") && !n.startsWith("_"))
+    .sort();
+  const instance = await WebAssembly.instantiate(mod);
+  const E = instance.exports;
+  const LEN = E.game_state_len();
+  const ptr = E.alloc_f64(LEN);
+  E.game_init(ptr, W, H, (Date.now() % 100000) + 1337);
+
+  // Fill static showcase metadata
+  const wasmKB = (bytes.byteLength / 1024).toFixed(1);
+  el("wasmInfo").textContent = `(${wasmKB} KB .wasm)`;
+  el("shSize").textContent = `${bytes.byteLength.toLocaleString("id-ID")} B (${wasmKB} KB)`;
+  el("shImp").textContent = `${imports.length} (0 libc)`;
+  el("shVer").textContent = `v${E.game_version()}`;
+  el("shCores").textContent = navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency} core` : "N/A";
+  el("shView").textContent = `${window.innerWidth}×${window.innerHeight} @${(window.devicePixelRatio || 1).toFixed(1)}x`;
+  el("shExpCnt").textContent = `${exportsList.length} simbol`;
+  el("sumShow").textContent = `${exportsList.length} ABI • ${wasmKB} KB`;
+  el("sStateBuf").textContent = `${((LEN * 8) / 1024).toFixed(1)} KB`;
+  el("sBufBytes").textContent = `${(LEN * 8).toLocaleString("id-ID")} B`;
+  const chipWrap = el("shExpList");
+  for (const name of exportsList) {
+    const span = document.createElement("span");
+    span.className = "chip";
+    span.textContent = name;
+    chipWrap.appendChild(span);
+  }
+
+  // Event log helper
+  const logs = [];
+  let lastWarnLog = 0;
+  function pushLog(kind, msg) {
+    const ts = new Date().toLocaleTimeString("id-ID", { hour12: false });
+    logs.unshift({ kind, txt: `[${ts}] ${msg}` });
+    if (logs.length > 12) logs.pop();
+    el("eventLog").innerHTML = logs.map(l => `<div class="${l.kind}">${l.txt}</div>`).join("");
+  }
+  pushLog("info", `Wasm siap: ${bytes.byteLength} B, ${imports.length} import, ${exportsList.length} export.`);
+
+  // Audio SFX
+  let sfxOn = true, audioCtx = null;
+  function beep(freq, dur, type = "square", gainVal = 0.04, slide = 0) {
+    if (!sfxOn) return;
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), audioCtx.currentTime + dur);
+    g.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  }
+
+  let autoAim = true, godMode = false, autoStress = false, glowMode = 0; // 0=auto, 1=on, 2=off
+  el("btnSfx").onclick = () => {
+    sfxOn = !sfxOn;
+    el("btnSfx").textContent = `SFX: ${sfxOn ? "ON" : "OFF"}`;
+    el("btnSfx").classList.toggle("active", sfxOn);
+  };
+  el("btnAim").onclick = () => {
+    autoAim = !autoAim;
+    el("btnAim").textContent = `AIM: ${autoAim ? "AUTO" : "MOUSE"}`;
+    el("btnAim").classList.toggle("active", autoAim);
+  };
+
+  function ensurePlaying() {
+    const st = new Float64Array(E.memory.buffer, ptr, LEN);
+    if (st[2] !== 1) startGame();
+  }
+
+  function startGame() {
+    E.game_start(ptr);
+    lastDropTotal = 0; lastDropTime = -1; lastDropLog = -1000; pendingDrop = 0;
+    if (godMode) E.game_set_god(ptr, 1);
+    if (autoStress) E.game_set_stress(ptr, 1);
+    el("ov").classList.add("hidden");
+    beep(520, 0.12, "triangle", 0.07, 300);
+    pushLog("info", "Permainan dimulai.");
+  }
+  el("btnPlay").onclick = startGame;
+
+  // Panel controls
+  const panels = Array.from(document.querySelectorAll("details.panel"));
+  el("btnOpenAll").onclick = () => panels.forEach(d => d.open = true);
+  el("btnCloseAll").onclick = () => panels.forEach(d => d.open = false);
+
+  let fpsMin = 999, fpsMax = 0, worstMs = 0, peakStepMs = 0, peakEnt = 0, peakChecks = 0, lastBenchSummary = "belum dijalankan";
+  let lastStepAvgUs = 0;
+  el("btnResetStats").onclick = () => {
+    fpsMin = 999; fpsMax = 0; worstMs = 0; peakStepMs = 0; peakEnt = 0; peakChecks = 0;
+    pushLog("info", "Statistik peak di-reset.");
+  };
+
+  // Stress test buttons
+  el("btnGod").onclick = () => {
+    godMode = !godMode;
+    E.game_set_god(ptr, godMode ? 1 : 0);
+    el("btnGod").textContent = `God Mode: ${godMode ? "ON" : "OFF"}`;
+    el("btnGod").classList.toggle("active", godMode);
+    pushLog("info", `God Mode ${godMode ? "AKTIF" : "NONAKTIF"}.`);
+  };
+  el("btnAutoStress").onclick = () => {
+    autoStress = !autoStress;
+    if (autoStress) ensurePlaying();
+    E.game_set_stress(ptr, autoStress ? 1 : 0);
+    el("btnAutoStress").textContent = `Auto Stress: ${autoStress ? "ON" : "OFF"}`;
+    el("btnAutoStress").classList.toggle("active", autoStress);
+    el("sumStress").textContent = autoStress ? "RUNNING" : "READY";
+    pushLog(autoStress ? "warn" : "info", `Auto Stress ${autoStress ? "AKTIF (3 musuh/frame)" : "BERHENTI"}.`);
+  };
+  const GLOW_LABELS = ["AUTO", "ON", "OFF"];
+  el("btnGlow").onclick = () => {
+    glowMode = (glowMode + 1) % 3;
+    el("btnGlow").textContent = `Glow: ${GLOW_LABELS[glowMode]}`;
+    el("btnGlow").classList.toggle("active", glowMode !== 2);
+  };
+  el("btnAdd25").onclick = () => { ensurePlaying(); const n = E.game_stress_spawn(ptr, 25, 60); pushLog("info", `Spawn +${n} musuh & 60 partikel.`); };
+  el("btnAdd100").onclick = () => { ensurePlaying(); const n = E.game_stress_spawn(ptr, 100, 200); pushLog("warn", `Limit burst: +${n} musuh & 200 partikel.`); };
+  el("btnAddPart").onclick = () => { ensurePlaying(); E.game_stress_spawn(ptr, 0, 300); pushLog("info", "Burst +300 partikel."); };
+  el("btnW5").onclick = () => { ensurePlaying(); E.game_set_weapon(ptr, 5, 0, 0.0); pushLog("info", "Multi-Shot diset ke 5/5 MAX."); };
+  el("btnLaser").onclick = () => { ensurePlaying(); E.game_set_weapon(ptr, 5, 1, 15.0); pushLog("info", "Laser Gun aktif (15s)."); };
+  el("btnBlast").onclick = () => { ensurePlaying(); E.game_set_weapon(ptr, 5, 2, 15.0); pushLog("info", "Blast Gun aktif (15s)."); };
+  el("btnClear").onclick = () => {
+    autoStress = false;
+    el("btnAutoStress").textContent = "Auto Stress: OFF";
+    el("btnAutoStress").classList.remove("active");
+    el("sumStress").textContent = "READY";
+    E.game_clear_enemies(ptr);
+    lastDropTotal = 0; lastDropTime = -1; lastDropLog = -1000; pendingDrop = 0;
+    pushLog("info", "Arena & counter overflow dibersihkan.");
+  };
+
+  // Headless Wasm benchmark (isolated temp buffer)
+  el("btnBench").onclick = () => {
+    const tmp = E.alloc_f64(LEN);
+    try {
+      E.game_init(tmp, W, H, 9999);
+      E.game_start(tmp);
+      E.game_set_god(tmp, 1);
+      E.game_set_weapon(tmp, 5, 0, 0.0);
+      E.game_stress_spawn(tmp, 120, 250);
+      const N = 600;
+      let totalChecks = 0;
+      const t0 = performance.now();
+      for (let i = 0; i < N; i++) {
+        E.game_step(tmp, 1 / 60, Math.sin(i * 0.05), Math.cos(i * 0.05), 400, 300, 0, 1);
+        const s = new Float64Array(E.memory.buffer, tmp, 48);
+        totalChecks += s[38];
+        if (s[33] < 90) E.game_stress_spawn(tmp, 40, 20);
+      }
+      const dt = performance.now() - t0;
+      const usPer = (dt * 1000) / N;
+      const eqFps = Math.round(1000 / Math.max(0.001, dt / N));
+      const chkPerSec = Math.round(totalChecks / Math.max(0.001, dt / 1000));
+      lastBenchSummary = `${N}f dalam ${dt.toFixed(2)} ms (~${usPer.toFixed(1)} µs/f ≈ ${eqFps.toLocaleString("id-ID")} FPS headless)`;
+      el("benchOut").textContent =
+        `HASIL HEADLESS BENCH (${N} frame @ 90-130 musuh + Multi-5):\n` +
+        `• Total waktu    : ${dt.toFixed(2)} ms\n` +
+        `• Rata-rata/frame: ${usPer.toFixed(1)} µs\n` +
+        `• Laju teoritis  : ~${eqFps.toLocaleString("id-ID")} FPS (tanpa Canvas)\n` +
+        `• Collision check: ${totalChecks.toLocaleString("id-ID")} (${chkPerSec.toLocaleString("id-ID")}/dtk)`;
+      pushLog("info", `Bench OK: ${dt.toFixed(1)} ms / ${N}f (~${eqFps} FPS).`);
+    } finally {
+      E.free_f64(tmp, LEN);
+    }
+  };
+
+  // Copy showcase summary
+  el("btnCopyShow").onclick = async () => {
+    const st = new Float64Array(E.memory.buffer, ptr, 48);
+    const pages = E.memory.buffer.byteLength / 65536;
+    const text =
+      `NIAT ASTRO v3 — Game Engine 100% Niat (.nt) → WebAssembly (--wasm)\n` +
+      `• Binary: ${wasmKB} KB (${bytes.byteLength.toLocaleString("id-ID")} B) | ${imports.length} imports (0 libc) | ${exportsList.length} ABI\n` +
+      `• Memori Wasm: ${pages} pages (${pages * 64} KB) | State buffer: ${((LEN * 8) / 1024).toFixed(1)} KB (0 malloc/frame)\n` +
+      `• Peak entitas: ${peakEnt} / 1.184 | Peak collision checks: ${peakChecks.toLocaleString("id-ID")}/frame\n` +
+      `• Avg step: ${lastStepAvgUs.toFixed(1)} µs/f | Best: ${st[5] | 0} (W${st[6] | 0})\n` +
+      `• Headless bench: ${lastBenchSummary}`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    el("copyMsg").textContent = "Tersalin!";
+    setTimeout(() => { el("copyMsg").textContent = ""; }, 2000);
+  };
+
+  // Inputs
+  const keys = {};
+  window.addEventListener("keydown", e => {
+    keys[e.code] = true;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+    if (e.code === "Space" || e.code === "Enter") {
+      const st = new Float64Array(E.memory.buffer, ptr, 48);
+      if (st[2] !== 1) startGame();
+    }
+  });
+  window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+  let mouseX = W / 2, mouseY = H / 2, mouseDown = false;
+  function toArena(cx, cy) {
+    const r = canvas.getBoundingClientRect();
+    return [(cx - r.left) * (W / r.width), (cy - r.top) * (H / r.height)];
+  }
+  canvas.addEventListener("mousemove", e => { [mouseX, mouseY] = toArena(e.clientX, e.clientY); });
+  canvas.addEventListener("mousedown", e => { mouseDown = true; [mouseX, mouseY] = toArena(e.clientX, e.clientY); });
+  window.addEventListener("mouseup", () => { mouseDown = false; });
+
+  let touchActive = false, touchOX = 0, touchOY = 0, touchCX = 0, touchCY = 0;
+  canvas.addEventListener("touchstart", e => {
+    e.preventDefault();
+    const t = e.touches[0];
+    touchActive = true;
+    [touchOX, touchOY] = toArena(t.clientX, t.clientY);
+    touchCX = touchOX; touchCY = touchOY;
+  }, { passive: false });
+  canvas.addEventListener("touchmove", e => {
+    e.preventDefault();
+    const t = e.touches[0];
+    [touchCX, touchCY] = toArena(t.clientX, t.clientY);
+  }, { passive: false });
+  window.addEventListener("touchend", () => { touchActive = false; });
+
+  const stars = Array.from({ length: 65 }, (_, i) => ({
+    x: (i * 197) % W, y: (i * 353) % H, r: (i % 3) * 0.55 + 0.6, a: (i % 5) * 0.12 + 0.2
+  }));
+  const SHOT_NAMES = ["", "SINGLE", "DOUBLE", "TRIPLE", "QUAD", "PENTA MAX"];
+  const TOAST_MAP = ["", "", "LASER GUN!", "BLAST GUN!", "GOD MODE ON!", "STRESS SPAWN!"];
+
+  const frameHist = [];
+  const stepHist = [];
+  let last = performance.now(), lastMode = 0, frameCount = 0, lastUi = 0;
+  let lastDropTotal = 0, lastDropTime = -1, lastDropLog = -1000, pendingDrop = 0;
+
+  function drawSpark() {
+    const sw = spark.width, sh = spark.height;
+    sctx.fillStyle = "#0b0f19";
+    sctx.fillRect(0, 0, sw, sh);
+    // threshold lines: 16.7ms and 33.3ms over 45ms scale
+    const maxScale = 45;
+    const y60 = sh - (16.67 / maxScale) * sh;
+    const y30 = sh - (33.33 / maxScale) * sh;
+    sctx.setLineDash([4, 4]);
+    sctx.strokeStyle = "rgba(16,185,129,0.4)";
+    sctx.beginPath(); sctx.moveTo(0, y60); sctx.lineTo(sw, y60); sctx.stroke();
+    sctx.strokeStyle = "rgba(249,115,22,0.45)";
+    sctx.beginPath(); sctx.moveTo(0, y30); sctx.lineTo(sw, y30); sctx.stroke();
+    sctx.setLineDash([]);
+
+    if (frameHist.length < 2) return;
+    sctx.lineWidth = 1.8;
+    sctx.strokeStyle = "#22d3ee";
+    sctx.beginPath();
+    const stepX = sw / 89;
+    for (let i = 0; i < frameHist.length; i++) {
+      const v = Math.min(maxScale, frameHist[i]);
+      const x = i * stepX;
+      const y = sh - (v / maxScale) * (sh - 4) - 2;
+      if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+    }
+    sctx.stroke();
+  }
+
+  function frame(now) {
+    const rawDtMs = Math.max(0.5, now - last);
+    last = now;
+    const dt = Math.min(0.05, rawDtMs / 1000);
+    frameCount++;
+
+    frameHist.push(rawDtMs);
+    if (frameHist.length > 90) frameHist.shift();
+    if (rawDtMs > worstMs && frameCount > 10) worstMs = rawDtMs;
+
+    let mx = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    let my = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
+    const manualFire = (keys.Space || mouseDown);
+    let fire = manualFire ? 1 : (autoAim ? 2 : 0);
+    let useAim = autoAim ? 0 : 1;
+
+    if (touchActive) {
+      mx = Math.max(-1, Math.min(1, (touchCX - touchOX) / 55));
+      my = Math.max(-1, Math.min(1, (touchCY - touchOY) / 55));
+      useAim = 0;
+      fire = 2;
+    }
+
+    const ts0 = performance.now();
+    E.game_step(ptr, dt, mx, my, mouseX, mouseY, useAim, fire);
+    const stepMs = performance.now() - ts0;
+    stepHist.push(stepMs);
+    if (stepHist.length > 30) stepHist.shift();
+    if (stepMs > peakStepMs && frameCount > 5) peakStepMs = stepMs;
+
+    const st = new Float64Array(E.memory.buffer, ptr, LEN);
+    const mode = st[2], score = st[4], best = st[5], wave = st[6], hp = st[10], invuln = st[11];
+    const combo = st[12], shake = st[14], flags = st[15] | 0;
+    const shotLvl = st[16] | 0, wmode = st[17] | 0, wt = st[18], laserOn = st[19] > 0.5;
+    const px = st[20], py = st[21], pang = st[24], thrust = st[26];
+    const laserLen = st[27], laserW = st[28], toastKind = st[29] | 0, toastT = st[30];
+    const godOn = st[31] > 0.5;
+    const actB = st[32] | 0, actE = st[33] | 0, actPU = st[34] | 0, actR = st[35] | 0, actP = st[36] | 0;
+    const totalEnt = actB + actE + actPU + actR + actP;
+    const kills = st[37] | 0, checks = st[38] | 0, pickups = st[39] | 0, shots = st[40] | 0;
+    const dropE = st[41] | 0, dropB = st[42] | 0, dropP = st[43] | 0, maxSpd = st[44];
+    if (totalEnt > peakEnt) peakEnt = totalEnt;
+    if (checks > peakChecks) peakChecks = checks;
+
+    if (flags & 1) beep(680, 0.04, "square", 0.02, -360);
+    if (flags & 2) beep(170, 0.09, "sawtooth", 0.032, -110);
+    if (flags & 4) beep(110, 0.24, "sawtooth", 0.08, -70);
+    if (flags & 16) { beep(440, 0.2, "triangle", 0.06, 440); pushLog("info", `Wave ${wave | 0} tercapai (skor ${score | 0}).`); }
+    if (flags & 32) { beep(580, 0.08, "triangle", 0.07, 320); beep(880, 0.1, "triangle", 0.05, 260); }
+    if (flags & 64) beep(260, 0.05, "sawtooth", 0.02, 180);
+    if (flags & 128) beep(95, 0.2, "sawtooth", 0.08, -55);
+    if (mode === 2 && lastMode !== 2) {
+      el("ovTitle").innerHTML = `GAME <span>OVER</span>`;
+      el("ovSub").innerHTML = `Skor: <b>${score | 0}</b> • Wave <b>${wave | 0}</b> • Kills: <b>${kills}</b> • Best: <b>${best | 0}</b>`;
+      el("btnPlay").textContent = "MAIN LAGI";
+      el("ov").classList.remove("hidden");
+      pushLog("crit", `GAME OVER — Skor ${score | 0}, Wave ${wave | 0}, Kills ${kills}.`);
+    }
+    lastMode = mode;
+
+    // Render Canvas
+    const tr0 = performance.now();
+    const useGlow = glowMode === 1 || (glowMode === 0 && (actB + actP) < 120);
+    ctx.save();
+    ctx.fillStyle = "#0b0f19";
+    ctx.fillRect(0, 0, W, H);
+    if (shake > 0.2) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+
+    ctx.strokeStyle = "rgba(31, 41, 61, 0.42)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= W; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y <= H; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    ctx.fillStyle = "rgba(148,163,184,0.32)";
+    for (const s of stars) ctx.fillRect(s.x, s.y, s.r * 2, s.r * 2);
+
+    // Rings
+    for (let i = 0; i < CAP_R; i++) {
+      const b = OFF_R + i * 6;
+      if (st[b] > 0.5) {
+        const a = Math.max(0, Math.min(1, st[b + 5] / 0.36));
+        ctx.strokeStyle = `rgba(249, 115, 22, ${a * 0.9})`;
+        ctx.lineWidth = 2.5 + a * 5;
+        ctx.beginPath(); ctx.arc(st[b + 1], st[b + 2], st[b + 3], 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Power-ups
+    for (let i = 0; i < CAP_PU; i++) {
+      const b = OFF_PU + i * 6;
+      if (st[b] > 0.5) {
+        const k = st[b + 1] | 0, x = st[b + 2], y = st[b + 3], life = st[b + 4], ph = st[b + 5];
+        if (life < 2.2 && Math.floor(now / 90) % 2 === 0) continue;
+        const bob = Math.sin(ph) * 3.5;
+        const color = k === 0 ? "#10b981" : (k === 1 ? "#22d3ee" : "#f97316");
+        const label = k === 0 ? "+" : (k === 1 ? "L" : "B");
+        ctx.save();
+        ctx.translate(x, y + bob);
+        if (useGlow) { ctx.shadowColor = color; ctx.shadowBlur = 10; }
+        ctx.fillStyle = "rgba(11,15,25,0.92)";
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.3;
+        ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = color;
+        ctx.font = "bold 14px ui-monospace, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 0.5);
+        ctx.restore();
+      }
+    }
+
+    // Particles
+    ctx.fillStyle = "rgba(249, 115, 22, 0.85)";
+    for (let i = 0; i < CAP_P; i++) {
+      const b = OFF_P + i * 6;
+      if (st[b] > 0.5) {
+        const sz = 2.2 + Math.min(1, st[b + 5]) * 2.8;
+        ctx.fillRect(st[b + 1] - sz * 0.5, st[b + 2] - sz * 0.5, sz, sz);
+      }
+    }
+
+    // Laser
+    if (laserOn && mode === 1) {
+      const sx = px + Math.cos(pang) * 16, sy = py + Math.sin(pang) * 16;
+      const ex = sx + Math.cos(pang) * laserLen, ey = sy + Math.sin(pang) * laserLen;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(34,211,238,0.28)";
+      ctx.lineWidth = laserW * 2.3 + Math.sin(now * 0.04) * 3;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.strokeStyle = "#22d3ee"; ctx.lineWidth = laserW * 1.1;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.strokeStyle = "#f8fafc"; ctx.lineWidth = Math.max(3, laserW * 0.42);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Bullets
+    for (let i = 0; i < CAP_B; i++) {
+      const b = OFF_B + i * 7;
+      if (st[b] > 0.5) {
+        const bx = st[b + 1], by = st[b + 2], bk = st[b + 6];
+        if (bk > 0.5) {
+          ctx.fillStyle = "#f97316";
+          ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#fef3c7";
+          ctx.beginPath(); ctx.arc(bx, by, 3.2, 0, Math.PI * 2); ctx.fill();
+        } else {
+          const ang = Math.atan2(st[b + 4], st[b + 3]);
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.rotate(ang);
+          if (useGlow) { ctx.shadowColor = "#10b981"; ctx.shadowBlur = 7; }
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillRect(-6, -2, 12, 4);
+          ctx.restore();
+        }
+      }
+    }
+
+    // Enemies
+    for (let i = 0; i < CAP_E; i++) {
+      const b = OFF_E + i * 8;
+      if (st[b] > 0.5) {
+        const kind = st[b + 1], x = st[b + 2], y = st[b + 3], r = st[b + 6], rot = st[b + 7];
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        if (kind > 0.5 && kind < 1.5) {
+          ctx.fillStyle = "rgba(249,115,22,0.22)";
+          ctx.strokeStyle = "#f97316";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(r + 4, 0); ctx.lineTo(-r, -r * 0.78); ctx.lineTo(-r * 0.45, 0); ctx.lineTo(-r, r * 0.78);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else if (kind > 1.5) {
+          ctx.fillStyle = "rgba(168,85,247,0.2)";
+          ctx.strokeStyle = "#a855f7";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          for (let k = 0; k < 6; k++) {
+            const a = (k / 6) * Math.PI * 2;
+            const sx = Math.cos(a) * r, sy = Math.sin(a) * r;
+            if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else {
+          ctx.fillStyle = "rgba(51,65,85,0.55)";
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          for (let k = 0; k < 7; k++) {
+            const a = (k / 7) * Math.PI * 2;
+            const rad = r * (k % 2 === 0 ? 1.0 : 0.82);
+            const sx = Math.cos(a) * rad, sy = Math.sin(a) * rad;
+            if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // Player ship
+    if (mode !== 2 && !(invuln > 0 && Math.floor(now / 70) % 2 === 0)) {
+      const shipColor = wmode === 1 ? "#22d3ee" : (wmode === 2 ? "#f97316" : "#10b981");
+      ctx.save();
+      ctx.translate(px, py);
+      if (godOn) {
+        ctx.strokeStyle = "rgba(16,185,129,0.55)";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.rotate(pang);
+      if (thrust > 0.1) {
+        ctx.fillStyle = "#f97316";
+        ctx.beginPath(); ctx.moveTo(-11, -5); ctx.lineTo(-22 - Math.random() * 8, 0); ctx.lineTo(-11, 5); ctx.closePath(); ctx.fill();
+      }
+      if (useGlow) { ctx.shadowColor = shipColor; ctx.shadowBlur = 10; }
+      ctx.fillStyle = shipColor;
+      ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(-12, -11); ctx.lineTo(-7, 0); ctx.lineTo(-12, 11); ctx.closePath(); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#0b0f19";
+      ctx.beginPath(); ctx.arc(3, 0, 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    if (toastKind > 0 && toastT > 0) {
+      const txt = toastKind === 1 ? `${SHOT_NAMES[shotLvl] || "MULTI"} SHOT!` : (TOAST_MAP[toastKind] || "");
+      const col = toastKind === 1 ? "#10b981" : (toastKind === 2 ? "#22d3ee" : (toastKind === 3 ? "#f97316" : "#a855f7"));
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, toastT * 1.4);
+      ctx.fillStyle = col;
+      ctx.font = "bold 19px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(txt, W / 2, 42);
+      ctx.restore();
+    }
+
+    if (touchActive) {
+      ctx.strokeStyle = "rgba(16,185,129,0.45)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(touchOX, touchOY, 44, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "rgba(16,185,129,0.65)";
+      ctx.beginPath(); ctx.arc(touchCX, touchCY, 16, 0, Math.PI * 2); ctx.fill();
+    }
+
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = i < hp ? "#10b981" : "#1f293d";
+      ctx.fillRect(16 + i * 28, 16, 22, 8);
+    }
+    ctx.restore();
+    const renderMs = performance.now() - tr0;
+
+    // Throttle DOM telemetry updates to ~10 Hz so DOM never eats FPS
+    if (now - lastUi >= 95) {
+      lastUi = now;
+      const win = frameHist.slice(-60);
+      const avgMs = win.reduce((a, b) => a + b, 0) / Math.max(1, win.length);
+      const fpsNow = Math.round(1000 / Math.max(0.5, rawDtMs));
+      const fpsAvg = Math.round(1000 / Math.max(0.5, avgMs));
+      if (frameCount > 15) {
+        if (fpsNow < fpsMin) fpsMin = fpsNow;
+        if (fpsNow > fpsMax) fpsMax = fpsNow;
+      }
+      const stepAvgMs = stepHist.reduce((a, b) => a + b, 0) / Math.max(1, stepHist.length);
+      lastStepAvgUs = stepAvgMs * 1000;
+      const budgetPct = Math.round(((stepAvgMs + renderMs) / 16.67) * 100);
+      const pages = E.memory.buffer.byteLength / 65536;
+      const wasmMemKB = pages * 64;
+
+      // Top HUD
+      el("hudScore").textContent = `SKOR ${score | 0}${combo > 1 ? " (" + (combo | 0) + "×)" : ""}`;
+      el("hudBest").textContent = `BEST ${best | 0}`;
+      el("hudWave").textContent = `W${wave | 0}`;
+      if (wmode === 1) { el("hudWeapon").textContent = `LASER ${wt.toFixed(1)}s`; el("hudWeapon").className = "pill cy"; }
+      else if (wmode === 2) { el("hudWeapon").textContent = `BLAST ${wt.toFixed(1)}s`; el("hudWeapon").className = "pill or"; }
+      else { el("hudWeapon").textContent = shotLvl >= 5 ? "SHOT 5/5 MAX" : `SHOT ${shotLvl}/5`; el("hudWeapon").className = "pill em"; }
+
+      // Mini strip
+      const fpsColor = fpsAvg >= 52 ? "var(--em)" : (fpsAvg >= 30 ? "var(--am)" : "var(--rd)");
+      el("mFps").textContent = fpsAvg; el("mFps").style.color = fpsColor;
+      el("mStep").textContent = `${lastStepAvgUs.toFixed(0)}µs`;
+      el("mLoad").textContent = `${budgetPct}%`;
+      el("mEnt").textContent = totalEnt;
+
+      // Panel 1: FPS
+      el("sumFps").textContent = `${fpsAvg} fps`;
+      el("sumFps").className = `pill ${fpsAvg >= 52 ? "em" : (fpsAvg >= 30 ? "am" : "rd")}`;
+      el("sFpsNow").textContent = fpsNow;
+      el("sFpsAvg").textContent = fpsAvg;
+      el("sFpsMin").textContent = fpsMin === 999 ? "--" : fpsMin;
+      el("sFpsMax").textContent = fpsMax || "--";
+      el("sFrameMs").textContent = `${rawDtMs.toFixed(1)} ms`;
+      el("sWorstMs").textContent = `${worstMs.toFixed(1)} ms`;
+      el("sFrames").textContent = frameCount;
+      drawSpark();
+
+      // Panel 2: RAM
+      el("sumRam").textContent = `${wasmMemKB} KB (${pages}p)`;
+      el("sWasmMem").textContent = `${wasmMemKB} KB (${pages}p)`;
+      if (performance && performance.memory) {
+        const u = performance.memory.usedJSHeapSize / 1048576;
+        const lim = performance.memory.jsHeapSizeLimit / 1048576;
+        el("sJsHeap").textContent = `${u.toFixed(1)} / ${(performance.memory.totalJSHeapSize / 1048576).toFixed(1)} MB`;
+        el("barHeap").style.width = `${Math.min(100, (u / Math.max(1, lim)) * 100).toFixed(1)}%`;
+      } else {
+        el("sJsHeap").textContent = "Tidak diekspos browser ini";
+      }
+
+      // Panel 3: Load & Entities
+      el("sumLoad").textContent = `${budgetPct}% budget`;
+      el("sStepUs").textContent = `${lastStepAvgUs.toFixed(0)} µs`;
+      el("sPeakStep").textContent = `${(peakStepMs * 1000).toFixed(0)} µs`;
+      el("sRenderMs").textContent = `${renderMs.toFixed(2)} ms`;
+      el("sChecks").textContent = checks.toLocaleString("id-ID");
+      el("sBudgetTxt").textContent = `${budgetPct}% (${(stepAvgMs + renderMs).toFixed(2)} / 16.67 ms)`;
+      const bb = el("barBudget");
+      bb.style.width = `${Math.min(100, budgetPct)}%`;
+      bb.className = `fill ${budgetPct > 100 ? "rd" : (budgetPct > 65 ? "am" : "")}`;
+
+      const pct = (v, m) => `${Math.min(100, (v / m) * 100).toFixed(1)}%`;
+      el("bText").textContent = `${actB} / ${CAP_B}`; el("bBar").style.width = pct(actB, CAP_B);
+      el("eText").textContent = `${actE} / ${CAP_E}`; el("eBar").style.width = pct(actE, CAP_E);
+      el("pText").textContent = `${actP} / ${CAP_P}`; el("pBar").style.width = pct(actP, CAP_P);
+      el("puText").textContent = `${actPU} / ${CAP_PU}`; el("puBar").style.width = pct(actPU, CAP_PU);
+      el("rText").textContent = `${actR} / ${CAP_R}`; el("rBar").style.width = pct(actR, CAP_R);
+      el("sKills").textContent = kills;
+      el("sShots").textContent = shots;
+      el("sMaxSpd").textContent = `${Math.round(maxSpd)} px/s`;
+      el("sPickups").textContent = pickups;
+
+      // Panel 4: Critical monitor (berbasis delta overflow agar tidak nyangkut)
+      const maxPress = Math.round(Math.max(actB / CAP_B, actE / CAP_E, actP / CAP_P, actPU / CAP_PU, actR / CAP_R) * 100);
+      const totalDrop = dropE + dropB + dropP;
+      if (totalDrop > lastDropTotal) {
+        pendingDrop += (totalDrop - lastDropTotal);
+        lastDropTotal = totalDrop;
+        lastDropTime = now;
+      } else if (totalDrop < lastDropTotal) {
+        lastDropTotal = totalDrop;
+        pendingDrop = 0;
+      }
+      if (pendingDrop > 0 && now - lastDropLog >= 1000) {
+        pushLog("crit", `Pool overflow +${pendingDrop} (total E:${dropE} B:${dropB} P:${dropP}).`);
+        pendingDrop = 0;
+        lastDropLog = now;
+      }
+      const recentDrop = lastDropTime >= 0 && (now - lastDropTime) < 3000;
+      const frameLvl = avgMs > 33.3 ? 2 : (avgMs > 20 ? 1 : 0);
+      const stepLvl = stepAvgMs > 10 ? 2 : (stepAvgMs > 4 ? 1 : 0);
+      const pressLvl = maxPress > 92 ? 2 : (maxPress > 75 ? 1 : 0);
+      const poolLvl = recentDrop ? 2 : 0;
+      const hpLvl = (mode === 1 && !godOn && hp <= 1) ? 2 : ((wmode > 0 && wt < 2.0) ? 1 : 0);
+      const overall = Math.max(frameLvl, stepLvl, pressLvl, poolLvl, hpLvl);
+
+      const setCrit = (rowId, valId, lvl, txt) => {
+        el(rowId).className = `crit-item ${lvl === 2 ? "crit" : (lvl === 1 ? "warn" : "")}`;
+        el(valId).textContent = txt;
+      };
+      setCrit("cFrame", "cvFrame", frameLvl, frameLvl === 2 ? `CRIT ${avgMs.toFixed(1)}ms` : (frameLvl === 1 ? `WARN ${avgMs.toFixed(1)}ms` : "OK"));
+      setCrit("cStep", "cvStep", stepLvl, stepLvl === 2 ? `CRIT ${stepAvgMs.toFixed(1)}ms` : (stepLvl === 1 ? `WARN ${stepAvgMs.toFixed(1)}ms` : `OK ${lastStepAvgUs.toFixed(0)}µs`));
+      setCrit("cPool", "cvPool", poolLvl, recentDrop ? `AKTIF (E:${dropE} B:${dropB} P:${dropP})` : `E:${dropE} B:${dropB} P:${dropP}`);
+      setCrit("cPress", "cvPress", pressLvl, `${maxPress}%`);
+      setCrit("cHp", "cvHp", hpLvl, godOn ? "GOD MODE" : `HP ${hp | 0}/3${wmode > 0 ? " • " + wt.toFixed(1) + "s" : ""}`);
+
+      const stLabel = overall === 2 ? "CRIT" : (overall === 1 ? "WARN" : "OK");
+      const stCls = overall === 2 ? "rd" : (overall === 1 ? "am" : "em");
+      el("mState").textContent = stLabel; el("mState").style.color = `var(--${stCls})`;
+      el("sumCrit").textContent = stLabel; el("sumCrit").className = `pill ${stCls}`;
+
+      if (overall > 0 && now - lastWarnLog > 2500) {
+        lastWarnLog = now;
+        if (frameLvl === 2) pushLog("crit", `Frame drop parah: ${fpsAvg} fps (${totalEnt} entitas).`);
+        else if (pressLvl >= 1) pushLog("warn", `Tekanan pool tinggi: ${maxPress}% (${totalEnt} entitas).`);
+      }
+
+      // Panel 6 dynamic showcase
+      el("shPeakEnt").textContent = peakEnt;
+      el("shPeakChk").textContent = peakChecks.toLocaleString("id-ID");
+      el("shBest").textContent = `${best | 0} / W${wave | 0}`;
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -19,6 +19,7 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
   - **`bench.nt` aman di browser** (10.000 iterasi di mode browser; gunakan **Wasm Bench** atau `niat --build` untuk 10 juta iterasi).
   - Deteksi output kosong otomatis dengan pesan `[info]` saat menjalankan file modul murni seperti `rumus_kasir.nt` dan `matematika.nt`.
 - **Halaman Bandingkan Bahasa (`docs/compare.html`):** Perbandingan interaktif responsif HP/Desktop antara **Niat (ID/EN)** vs **Python** vs **JavaScript** vs **C** pada 4 studi kasus: *FizzBuzz*, *Piramida Bintang*, *Fungsi & Modul*, dan *Error Handling*.
+- **Demo Game WebAssembly (NIAT ASTRO v3):** [https://weirdechomedia-maker.github.io/niat/astro.html](https://weirdechomedia-maker.github.io/niat/astro.html) — *arcade shooter* (`game.nt` → `niat_astro.wasm`, ~32.7 KB, 0 `libc`/import) lengkap dengan panel telemetri FPS, RAM, *stress test*, dan *headless benchmark*.
 
 ## Riwayat Rilis Sebelumnya (v1.3.x & v1.2)
 
