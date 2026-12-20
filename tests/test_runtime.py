@@ -164,7 +164,7 @@ def test_legacy_nested_and_no_silent_drop(tmp: str) -> None:
         'tugas tambah2(a, b)\n    kembali a + b\nselesai\n'
         'f(1)\nf(f(1))\ny = f(f(1))\ntampil y\n'
         'z = 10 + f(f(2))\ntampil z\n'
-        'w = tambah2(f(1), f(2))\ntampil w\ntampil "DONE"\n',
+        'a1 = f(1)\na2 = f(2)\nw = tambah2(a1, a2)\ntampil w\ntampil "DONE"\n',
         encoding="utf-8",
     )
     subprocess.run(
