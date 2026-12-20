@@ -597,12 +597,16 @@ static inline void niat_str_list_push(char*** arr, long* len, long* cap, const c
 }
 
 typedef struct {
-    char* key;
+    union {
+        char* key;
+        char sso[8];
+    };
     char* str_val;
     double num_val;
     unsigned long long hash;
     unsigned char is_str;
     unsigned char used;
+    unsigned char key_sso;
 } NiatDictEntry;
 
 typedef struct {
@@ -614,13 +618,33 @@ typedef struct {
     size_t arr_cap;
 } NiatDict;
 
-static inline unsigned long long niat_dict_hash(const char* s) {
+static inline unsigned long long niat_dict_hash_len(const char* s, size_t* out_len) {
     unsigned long long h = 1469598103934665603ULL;
-    while (*s) {
-        h ^= (unsigned char)*s++;
+    const char* p = s;
+    while (*p) {
+        h ^= (unsigned char)*p++;
         h *= 1099511628211ULL;
     }
+    if (out_len) *out_len = (size_t)(p - s);
     return h;
+}
+static inline unsigned long long niat_dict_hash(const char* s) {
+    return niat_dict_hash_len(s, NULL);
+}
+static inline int niat_dict_key_eq(const NiatDictEntry* e, const char* k, size_t klen) {
+    if (e->key_sso) return klen < 8 && memcmp(e->sso, k, klen + 1) == 0;
+    return strcmp(e->key, k) == 0;
+}
+static inline void niat_dict_key_set(NiatDictEntry* e, const char* k, size_t klen) {
+    if (klen < 8) {
+        memcpy(e->sso, k, klen + 1);
+        e->key_sso = 1;
+    } else {
+        e->key = (char*)malloc(klen + 1);
+        if (!e->key) exit(1);
+        memcpy(e->key, k, klen + 1);
+        e->key_sso = 0;
+    }
 }
 
 static inline NiatDict niat_dict_new(void) {
@@ -680,11 +704,12 @@ static inline void niat_dict_grow(NiatDict* d) {
 static inline void niat_dict_set_str(NiatDict* d, const char* k, const char* v) {
     if (!k) k = "";
     if ((size_t)(d->len + 1) * 10 >= d->cap * 7) niat_dict_grow(d);
-    unsigned long long h = niat_dict_hash(k);
+    size_t klen = 0;
+    unsigned long long h = niat_dict_hash_len(k, &klen);
     size_t mask = d->cap - 1;
     size_t idx = (size_t)(h & mask);
     while (d->data[idx].used) {
-        if (d->data[idx].hash == h && strcmp(d->data[idx].key, k) == 0) {
+        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
             if (d->data[idx].is_str && d->data[idx].str_val) free(d->data[idx].str_val);
             d->data[idx].str_val = strdup(v ? v : "");
             d->data[idx].is_str = 1;
@@ -692,7 +717,7 @@ static inline void niat_dict_set_str(NiatDict* d, const char* k, const char* v) 
         }
         idx = (idx + 1) & mask;
     }
-    d->data[idx].key = strdup(k);
+    niat_dict_key_set(&d->data[idx], k, klen);
     d->data[idx].str_val = strdup(v ? v : "");
     d->data[idx].hash = h;
     d->data[idx].is_str = 1;
@@ -703,11 +728,12 @@ static inline void niat_dict_set_str(NiatDict* d, const char* k, const char* v) 
 static inline void niat_dict_set_num(NiatDict* d, const char* k, double v) {
     if (!k) k = "";
     if ((size_t)(d->len + 1) * 10 >= d->cap * 7) niat_dict_grow(d);
-    unsigned long long h = niat_dict_hash(k);
+    size_t klen = 0;
+    unsigned long long h = niat_dict_hash_len(k, &klen);
     size_t mask = d->cap - 1;
     size_t idx = (size_t)(h & mask);
     while (d->data[idx].used) {
-        if (d->data[idx].hash == h && strcmp(d->data[idx].key, k) == 0) {
+        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
             if (d->data[idx].is_str && d->data[idx].str_val) free(d->data[idx].str_val);
             d->data[idx].str_val = NULL;
             d->data[idx].num_val = v;
@@ -716,7 +742,7 @@ static inline void niat_dict_set_num(NiatDict* d, const char* k, double v) {
         }
         idx = (idx + 1) & mask;
     }
-    d->data[idx].key = strdup(k);
+    niat_dict_key_set(&d->data[idx], k, klen);
     d->data[idx].str_val = NULL;
     d->data[idx].num_val = v;
     d->data[idx].hash = h;
@@ -727,11 +753,12 @@ static inline void niat_dict_set_num(NiatDict* d, const char* k, double v) {
 
 static inline char* niat_dict_get_str(const NiatDict* d, const char* k) {
     if (!k || d->cap == 0) return "";
-    unsigned long long h = niat_dict_hash(k);
+    size_t klen = 0;
+    unsigned long long h = niat_dict_hash_len(k, &klen);
     size_t mask = d->cap - 1;
     size_t idx = (size_t)(h & mask);
     while (d->data[idx].used) {
-        if (d->data[idx].hash == h && strcmp(d->data[idx].key, k) == 0) {
+        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
             if (d->data[idx].is_str) return d->data[idx].str_val;
             return (char*)niat_str_auto(d->data[idx].num_val);
         }
