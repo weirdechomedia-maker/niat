@@ -1,0 +1,28 @@
+srv = http_listen(8080)
+tampil "Niat Web Site jalan di http://localhost:8080"
+
+i = 1
+selama i > 0
+    cli = http_accept(srv)
+    p = http_path(cli)
+    ditangani = 0
+
+    jika p == "/"
+        http_file(cli, "examples/web_site/index.html", "text/html")
+        ditangani = 1
+    selesai
+
+    jika p == "/style.css"
+        http_file(cli, "examples/web_site/style.css", "text/css")
+        ditangani = 1
+    selesai
+
+    jika p == "/api"
+        http_header(cli, 200, "application/json", "{\"ok\":true,\"engine\":\"Niat\",\"fitur\":\"file+header+404\"}", "Cache-Control: no-cache\r\nX-Niat-Route: api")
+        ditangani = 1
+    selesai
+
+    jika ditangani == 0
+        http_404(cli, "<!doctype html><html><head><link rel='stylesheet' href='/style.css'></head><body><main class='card'><span class='badge'>404 Not Found</span><h1>Halaman tidak ada</h1><p>Path <b>" + p + "</b> tidak terdaftar di router Niat.</p><a href='/'>Kembali ke Beranda</a></main></body></html>")
+    selesai
+selesai
