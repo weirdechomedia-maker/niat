@@ -614,7 +614,7 @@ class CCodeGen:
                     lt = scope.get(lname, "list_double")
                     fi = self.next_id("fi")
                     elem_t = "str" if lt == "list_str" else ("long" if lt == "list_long" else "double")
-                    elem_c = "char*" if elem_t == "str" else "double"
+                    elem_c = "char*" if elem_t == "str" else ("long" if elem_t == "long" else "double")
                     out.append(f"{indent}for (long {fi} = 0; {fi} < {lname}_len; {fi}++) {{")
                     out.append(f"{indent}    {elem_c} {node.var} = {lname}[{fi}];")
                     loop_scope = dict(scope)
