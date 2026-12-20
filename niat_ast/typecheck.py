@@ -234,7 +234,17 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
     if isinstance(expr, A.Call):
         if expr.name in STR_BUILTINS:
             return "str"
-        if expr.name in LEN_BUILTINS or expr.name in ("http_listen", "http_dengar", "http_accept", "http_terima", "http_html", "http_json", "http_status", "http_header", "http_404", "http_file"):
+        if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs"):
+            return "double"
+        if expr.name == "alloc_f64":
+            return "list_double"
+        if expr.name == "alloc_long":
+            return "list_long"
+        if expr.name in ("free_f64", "free_long", "int_of"):
+            return "long"
+        if False:
+            return "double"
+        if expr.name in LEN_BUILTINS or expr.name in ("http_listen", "http_dengar", "http_accept", "http_terima", "http_html", "http_json", "http_status", "http_header", "http_404", "http_file", "http_static"):
             return "long"
         sig = funcs.get(expr.name)
         if sig and sig.has_return:
