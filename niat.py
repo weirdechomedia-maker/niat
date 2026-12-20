@@ -15,6 +15,7 @@ def normalisasi_bilingual(kode):
     }
     prefix_map = [
         ("for each ", "untuk setiap "),
+        ("else if ", "lain jika "),
         ("print ", "tampil "),
         ("if ", "jika "),
         ("while ", "selama "),
@@ -140,15 +141,21 @@ def jalankan_niat(kode, cli_args=None):
         if m_tanya:
             return input(m_tanya.group(1))
 
-        m_baca = re.match(r'^baca\s+"([^"]+)"$', eksp)
-        if m_baca:
-            path = m_baca.group(1)
+        def _niat_baca_file(path):
+            path = str(path)
             if not os.path.exists(path):
                 if not _in_try[0]:
                     print(f"[Niat Error] File '{path}' tidak ditemukan.")
                 sys.exit(1)
             with open(path, 'r', encoding='utf-8') as f:
                 return f.read()
+
+        m_baca = re.match(r'^baca\s+"([^"]+)"$', eksp)
+        if m_baca:
+            return _niat_baca_file(m_baca.group(1))
+        m_baca_v = re.match(r'^baca\s+(\w+)$', eksp)
+        if m_baca_v:
+            return _niat_baca_file(env.get(m_baca_v.group(1), m_baca_v.group(1)))
 
         m_jml_teks = re.match(r'^jumlah\s+dari\s*\(\s*angka\s+di\s+(\w+)\s*\)$', eksp)
         if m_jml_teks:
@@ -162,7 +169,7 @@ def jalankan_niat(kode, cli_args=None):
             data = env.get(m_jml_list.group(1), [])
             return sum(data) if isinstance(data, list) else 0
 
-        m_len = re.match(r'^panjang\(\s*(\w+)\s*\)$', eksp)
+        m_len = re.match(r'^(?:panjang|len)\(\s*(\w+)\s*\)$', eksp)
         if m_len:
             return len(env.get(m_len.group(1), []))
 
@@ -183,6 +190,10 @@ def jalankan_niat(kode, cli_args=None):
                 "lower": lambda s: str(s).lower(),
                 "ganti": lambda s, a, b: str(s).replace(str(a), str(b)),
                 "replace": lambda s, a, b: str(s).replace(str(a), str(b)),
+                "len": len,
+                "panjang": len,
+                "baca": _niat_baca_file,
+                "read": _niat_baca_file,
             }
             return eval(eksp, {"__builtins__": {}, **niat_builtins}, env)
         except Exception:
@@ -193,6 +204,26 @@ def jalankan_niat(kode, cli_args=None):
             kunci = m.group(1).strip()
             return str(env.get(kunci, f"{{{kunci}}}"))
         return re.sub(r'\{([^}]+)\}', ganti, teks)
+
+    def cari_cabang_jika_py(start, end):
+        level = 0
+        cabang = [("if", start)]
+        j = start + 1
+        while j < end:
+            b = baris_list[j].strip()
+            if b.startswith(("jika ", "ulangi ", "untuk setiap ", "selama ", "tugas ")) or b == "coba":
+                level += 1
+            elif b == "selesai":
+                if level == 0:
+                    return cabang, j
+                level -= 1
+            elif level == 0:
+                if b.startswith("lain jika "):
+                    cabang.append(("elif", j))
+                elif b == "lain":
+                    cabang.append(("else", j))
+            j += 1
+        return cabang, end
 
     def eksekusi_blok(start, end):
         idx = start
@@ -233,10 +264,17 @@ def jalankan_niat(kode, cli_args=None):
                     env[v_list].append(val)
                 idx += 1
             elif baris.startswith("simpan "):
-                m_simpan = re.match(r'^simpan\s+"([^"]+)"\s+(.+)$', baris)
-                if m_simpan:
-                    path = m_simpan.group(1)
-                    nilai = evaluasi_ekspresi(m_simpan.group(2))
+                m_simpan_lit = re.match(r'^simpan\s+"([^"]+)"\s+(.+)$', baris)
+                m_simpan_var = re.match(r'^simpan\s+(\w+)\s+(.+)$', baris)
+                if m_simpan_lit:
+                    path = m_simpan_lit.group(1)
+                    nilai = evaluasi_ekspresi(m_simpan_lit.group(2))
+                elif m_simpan_var:
+                    path = str(evaluasi_ekspresi(m_simpan_var.group(1)))
+                    nilai = evaluasi_ekspresi(m_simpan_var.group(2))
+                else:
+                    path, nilai = None, None
+                if path is not None:
                     isi_tulis = format_teks(nilai) if isinstance(nilai, str) else str(nilai)
                     with open(path, 'w', encoding='utf-8') as f:
                         f.write(isi_tulis)
@@ -276,7 +314,7 @@ def jalankan_niat(kode, cli_args=None):
                         break
                 idx = pos_selesai + 1
             elif baris.startswith("untuk setiap "):
-                m_fe = re.match(r'^untuk\s+setiap\s+(\w+)\s+di\s+(\w+)$', baris)
+                m_fe = re.match(r'^untuk\s+setiap\s+(\w+)\s+(?:di|in)\s+(\w+)$', baris)
                 _, pos_selesai = cari_selesai(idx, end)
                 if m_fe:
                     var_item, var_sumber = m_fe.group(1), m_fe.group(2)
@@ -321,19 +359,42 @@ def jalankan_niat(kode, cli_args=None):
                         eksekusi_blok(pos_tangkap + 1, pos_selesai)
                 idx = pos_selesai + 1
             elif baris.startswith("jika "):
-                kondisi = baris[5:].strip()
-                hasil_kondisi = bool(evaluasi_ekspresi(kondisi))
-                pos_lain, pos_selesai = cari_selesai(idx, end)
-                if hasil_kondisi:
-                    batas = pos_lain if pos_lain != -1 else pos_selesai
-                    eksekusi_blok(idx + 1, batas)
-                elif pos_lain != -1:
-                    eksekusi_blok(pos_lain + 1, pos_selesai)
+                cabang, pos_selesai = cari_cabang_jika_py(idx, end)
+                for _ci, (_kind, _line_idx) in enumerate(cabang):
+                    _next_idx = cabang[_ci + 1][1] if _ci + 1 < len(cabang) else pos_selesai
+                    if _kind == "if":
+                        if bool(evaluasi_ekspresi(baris_list[_line_idx].strip()[5:].strip())):
+                            eksekusi_blok(_line_idx + 1, _next_idx)
+                            break
+                    elif _kind == "elif":
+                        if bool(evaluasi_ekspresi(baris_list[_line_idx].strip()[10:].strip())):
+                            eksekusi_blok(_line_idx + 1, _next_idx)
+                            break
+                    else:
+                        eksekusi_blok(_line_idx + 1, _next_idx)
+                        break
                 idx = pos_selesai + 1
             elif re.match(r'^(\w+)\(([^)]*)\)$', baris):
                 m_call = re.match(r'^(\w+)\(([^)]*)\)$', baris)
                 if m_call.group(1) in fungsi:
                     panggil_fungsi(m_call.group(1), m_call.group(2))
+                idx += 1
+            elif re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris):
+                m_ca = re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris)
+                kiri_ca, op_ca, kanan_ca = m_ca.group(1), m_ca.group(2), m_ca.group(3).strip()
+                val_ca = evaluasi_ekspresi(kanan_ca)
+                cur_ca = env.get(kiri_ca, 0)
+                if op_ca == "+=":
+                    if isinstance(cur_ca, str) or isinstance(val_ca, str):
+                        env[kiri_ca] = str(cur_ca) + str(val_ca)
+                    else:
+                        env[kiri_ca] = cur_ca + val_ca
+                elif op_ca == "-=":
+                    env[kiri_ca] = cur_ca - val_ca
+                elif op_ca == "*=":
+                    env[kiri_ca] = cur_ca * val_ca
+                elif op_ca == "/=":
+                    env[kiri_ca] = cur_ca / val_ca
                 idx += 1
             elif "=" in baris:
                 kiri, kanan = baris.split("=", 1)
@@ -352,6 +413,22 @@ C_RUNTIME = r'''#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
+static inline double niat_fmod(double a, double b) {
+    double r = fmod(a, b);
+    if (r != 0.0 && ((r < 0.0) != (b < 0.0))) r += b;
+    return r;
+}
+static inline char* niat_str_auto(double v) {
+    static char _nb[32][64];
+    static int _ni = 0;
+    char* buf = _nb[(_ni++) & 31];
+    if (v >= -9007199254740992.0 && v <= 9007199254740992.0 && v == (double)(long)v)
+        snprintf(buf, 64, "%ld", (long)v);
+    else
+        snprintf(buf, 64, "%.2f", v);
+    return buf;
+}
 static inline char* niat_str_trim(const char* s) {
     if (!s) return "";
     while (*s && isspace((unsigned char)*s)) s++;
@@ -586,7 +663,64 @@ static char* niat_str_double(double v) {
 }
 '''
 
-def fmt_to_printf(teks, var_types):
+def _split_call_args(arg_str):
+    args, cur = [], []
+    in_str, depth = False, 0
+    for ch in arg_str:
+        if ch == '"' and (not cur or cur[-1] != '\\'):
+            in_str = not in_str
+        elif not in_str:
+            if ch in '([':
+                depth += 1
+            elif ch in ')]':
+                depth -= 1
+            elif ch == ',' and depth == 0:
+                args.append("".join(cur).strip())
+                cur = []
+                continue
+        cur.append(ch)
+    last = "".join(cur).strip()
+    if last or args:
+        args.append(last)
+    return args
+
+def _extract_calls_in_line(line, target_name):
+    calls = []
+    i, n = 0, len(line)
+    tlen = len(target_name)
+    in_str = False
+    while i < n:
+        ch = line[i]
+        if ch == '"' and (i == 0 or line[i - 1] != '\\'):
+            in_str = not in_str
+            i += 1
+            continue
+        if not in_str and line[i:i + tlen] == target_name:
+            prev_ok = (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == '_'))
+            after = i + tlen
+            if prev_ok and after < n and line[after] == '(':
+                depth = 0
+                j = after
+                s_in = False
+                while j < n:
+                    cj = line[j]
+                    if cj == '"' and (j == 0 or line[j - 1] != '\\'):
+                        s_in = not s_in
+                    elif not s_in:
+                        if cj == '(':
+                            depth += 1
+                        elif cj == ')':
+                            depth -= 1
+                            if depth == 0:
+                                calls.append(_split_call_args(line[after + 1:j]))
+                                break
+                    j += 1
+                i = after + 1
+                continue
+        i += 1
+    return calls
+
+def fmt_to_printf(teks, var_types, promoted_vars=None):
     fmt = ""
     args = []
     pos = 0
@@ -595,13 +729,18 @@ def fmt_to_printf(teks, var_types):
         fmt += chunk
         v = m.group(1)
         t = var_types.get(v, "long")
-        if t == "str":
+        if promoted_vars and v in promoted_vars and t == "double":
             fmt += "%s"
+            args.append(f"niat_str_auto({v})")
+        elif t == "str":
+            fmt += "%s"
+            args.append(v)
         elif t == "double":
             fmt += "%.2f"
+            args.append(v)
         else:
             fmt += "%ld"
-        args.append(v)
+            args.append(v)
         pos = m.end()
     tail = teks[pos:].replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%')
     fmt += tail
@@ -627,51 +766,227 @@ def split_concat_terms(eksp):
     parts.append("".join(cur).strip())
     return parts
 
-def is_string_expr(eksp, var_types):
+_NIAT_STR_FN_PREFIXES = (
+    "argumen(", "niat_arg(",
+    "rapikan(", "trim(", "besar(", "upper(",
+    "kecil(", "lower(", "ganti(", "replace(",
+    "baca(", "baca ", "read(", "read ", "niat_baca(",
+    "niat_str_trim(", "niat_str_upper(", "niat_str_lower(",
+    "niat_str_replace(", "niat_dict_get_str(",
+)
+
+def _is_str_atom(p, var_types, func_ret_types=None):
+    p = p.strip()
+    if p.startswith('"') and p.endswith('"'):
+        return True
+    if var_types.get(p) == "str" or p.startswith(_NIAT_STR_FN_PREFIXES):
+        return True
+    if func_ret_types:
+        m_fc = re.match(r'^(\w+)\(', p)
+        if m_fc and func_ret_types.get(m_fc.group(1)) == "str":
+            return True
+    if '[' in p:
+        _base = p.split('[')[0].strip()
+        if var_types.get(_base) in ("list_str", "dict"):
+            return True
+    return False
+
+def is_string_expr(eksp, var_types, func_ret_types=None):
     parts = split_concat_terms(eksp)
     if len(parts) == 1:
-        p = parts[0]
-        if p.startswith('"') and p.endswith('"'): return True
-        if var_types.get(p) == "str" or p.startswith("argumen(") or p.startswith("niat_arg("): return True
-        if '[' in p:
-            _base = p.split('[')[0].strip()
-            if var_types.get(_base) in ("list_str", "dict"): return True
-        return False
-    return any((p.startswith('"') and p.endswith('"')) or var_types.get(p) == "str" for p in parts)
+        return _is_str_atom(parts[0], var_types, func_ret_types)
+    return any(_is_str_atom(p, var_types, func_ret_types) for p in parts)
 
 def detect_num_type(eksp, var_types, func_ret_types):
-    if re.search(r'\d+\.\d+', eksp) or '/' in eksp:
+    if re.search(r'\d+\.\d+|\(double\)|niat_fmod\(', eksp) or '/' in eksp:
         return "double"
     for tok in re.findall(r'\b[a-zA-Z_]\w*\b', eksp):
         if var_types.get(tok) == "double" or func_ret_types.get(tok) == "double":
             return "double"
     return "long"
 
-def preprocess_expr(eksp, list_lens):
-    eksp = re.sub(r'\bjumlah_arg\b', 'niat_jumlah_arg()', eksp)
-    eksp = re.sub(r'\bargumen\(\s*([^)]+)\s*\)', r'niat_arg(\1)', eksp)
-    eksp = re.sub(r'\b(?:rapikan|trim)\(', 'niat_str_trim(', eksp)
-    eksp = re.sub(r'\b(?:besar|upper)\(', 'niat_str_upper(', eksp)
-    eksp = re.sub(r'\b(?:kecil|lower)\(', 'niat_str_lower(', eksp)
-    eksp = re.sub(r'\b(?:ganti|replace)\(', 'niat_str_replace(', eksp)
-    eksp = re.sub(r'\b(\w+)\["([^"]+)"\]', r'niat_dict_get_str(&\1, "\2")', eksp)
+def _scan_left_operand(buf):
+    j = len(buf) - 1
+    while j >= 0 and buf[j].isspace():
+        j -= 1
+    end_j = j + 1
+    if j < 0:
+        return buf, ""
+    if buf[j] in (')', ']'):
+        close_c = buf[j]
+        open_c = '(' if close_c == ')' else '['
+        depth = 0
+        while j >= 0:
+            if buf[j] == close_c:
+                depth += 1
+            elif buf[j] == open_c:
+                depth -= 1
+                if depth == 0:
+                    j -= 1
+                    break
+            j -= 1
+        while j >= 0 and (buf[j].isalnum() or buf[j] == '_'):
+            j -= 1
+    else:
+        while j >= 0 and (buf[j].isalnum() or buf[j] in '._'):
+            j -= 1
+    return buf[:j + 1], buf[j + 1:end_j].strip()
+
+def _scan_right_operand(s, pos):
+    n = len(s)
+    j = pos
+    while j < n and s[j].isspace():
+        j += 1
+    start_j = j
+    if j < n and s[j] in '+-!':
+        j += 1
+        while j < n and s[j].isspace():
+            j += 1
+    if j < n and s[j] == '(':
+        depth = 0
+        while j < n:
+            if s[j] == '(':
+                depth += 1
+            elif s[j] == ')':
+                depth -= 1
+                if depth == 0:
+                    j += 1
+                    break
+            j += 1
+    else:
+        while j < n and (s[j].isalnum() or s[j] in '._'):
+            j += 1
+        if j < n and s[j] in ('(', '['):
+            open_c = s[j]
+            close_c = ')' if open_c == '(' else ']'
+            depth = 0
+            while j < n:
+                if s[j] == open_c:
+                    depth += 1
+                elif s[j] == close_c:
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                j += 1
+    return s[start_j:j].strip(), j
+
+def fix_c_div(eksp):
+    if '/' not in eksp:
+        return eksp
+    out = ""
+    i = 0
+    n = len(eksp)
+    in_str = False
+    while i < n:
+        ch = eksp[i]
+        if ch == '"' and (i == 0 or eksp[i - 1] != '\\'):
+            in_str = not in_str
+            out += ch
+            i += 1
+        elif (not in_str and ch == '/'
+              and (i == 0 or eksp[i - 1] not in ('/', '*'))
+              and (i + 1 >= n or eksp[i + 1] not in ('=', '/', '*'))):
+            prefix, left = _scan_left_operand(out)
+            if left and not left.startswith("(double)"):
+                out = f"{prefix}(double)({left}) /"
+            else:
+                out += ch
+            i += 1
+        else:
+            out += ch
+            i += 1
+    return out
+
+def _is_double_operand(e, var_types, func_ret_types):
+    return detect_num_type(e, var_types or {}, func_ret_types or {}) == "double"
+
+def fix_c_modulo(eksp, var_types=None, func_ret_types=None):
+    if '%' not in eksp:
+        return eksp
+    out = ""
+    i = 0
+    n = len(eksp)
+    in_str = False
+    while i < n:
+        ch = eksp[i]
+        if ch == '"' and (i == 0 or eksp[i - 1] != '\\'):
+            in_str = not in_str
+            out += ch
+            i += 1
+        elif (not in_str and ch == '%'
+              and (i == 0 or eksp[i - 1] != '%')
+              and (i + 1 >= n or eksp[i + 1] not in ('=', '%'))):
+            prefix, left = _scan_left_operand(out)
+            right, next_i = _scan_right_operand(eksp, i + 1)
+            if left and right:
+                right_f = fix_c_modulo(right, var_types, func_ret_types)
+                if _is_double_operand(left, var_types, func_ret_types) or _is_double_operand(right_f, var_types, func_ret_types):
+                    out = f"{prefix}niat_fmod({left}, {right_f})"
+                else:
+                    out = f"{prefix}((long)({left}) % (long)({right_f}))"
+                i = next_i
+            else:
+                out += ch
+                i += 1
+        else:
+            out += ch
+            i += 1
+    return out
+
+def _preprocess_code_chunk(chunk, list_lens):
+    chunk = re.sub(r'\bjumlah_arg\b', 'niat_jumlah_arg()', chunk)
+    chunk = re.sub(r'\bargumen\(\s*([^)]+)\s*\)', r'niat_arg(\1)', chunk)
+    chunk = re.sub(r'\b(?:rapikan|trim)\(', 'niat_str_trim(', chunk)
+    chunk = re.sub(r'\b(?:besar|upper)\(', 'niat_str_upper(', chunk)
+    chunk = re.sub(r'\b(?:kecil|lower)\(', 'niat_str_lower(', chunk)
+    chunk = re.sub(r'\b(?:ganti|replace)\(', 'niat_str_replace(', chunk)
+    chunk = re.sub(r'\b(?:baca|read)\(', 'niat_baca(', chunk)
+    chunk = re.sub(r'\b(?:baca|read)\s+(\w+)\b', r'niat_baca(\1)', chunk)
     def repl_len(m):
         v = m.group(1)
         return list_lens.get(v, f"{v}_len")
-    eksp = re.sub(r'\bpanjang\(\s*(\w+)\s*\)', repl_len, eksp)
+    chunk = re.sub(r'\b(?:panjang|len)\(\s*(\w+)\s*\)', repl_len, chunk)
     def repl_sum(m):
         v = m.group(1)
         return f"niat_jumlah_list({v}, {list_lens.get(v, v + '_len')})"
-    eksp = re.sub(r'\bjumlah\s+dari\s+(\w+)\b(?!\s*\()', repl_sum, eksp)
-    return eksp
+    chunk = re.sub(r'\bjumlah\s+dari\s+(\w+)\b(?!\s*\()', repl_sum, chunk)
+    chunk = re.sub(r'\b(?:dan|and)\b', '&&', chunk)
+    chunk = re.sub(r'\b(?:atau|or)\b', '||', chunk)
+    chunk = re.sub(r'\b(?:bukan|not)\b', '!', chunk)
+    return chunk
+
+def preprocess_expr(eksp, list_lens, var_types=None, func_ret_types=None):
+    pat = re.compile(r'(\b\w+\["[^"]*"\]|\b(?:baca|read)\s+"[^"]*"|"(?:\\.|[^"\\])*")')
+    out = []
+    pos = 0
+    for m in pat.finditer(eksp):
+        if m.start() > pos:
+            out.append(_preprocess_code_chunk(eksp[pos:m.start()], list_lens))
+        tok = m.group(0)
+        if tok.startswith('"'):
+            out.append(tok)
+        elif re.match(r'^(?:baca|read)\s+"', tok):
+            m_q = re.match(r'^(?:baca|read)\s+"([^"]*)"$', tok)
+            out.append(f'niat_baca("{m_q.group(1)}")')
+        else:
+            m_d = re.match(r'^(\w+)\["([^"]*)"\]$', tok)
+            out.append(f'niat_dict_get_str(&{m_d.group(1)}, "{m_d.group(2)}")')
+        pos = m.end()
+    if pos < len(eksp):
+        out.append(_preprocess_code_chunk(eksp[pos:], list_lens))
+    return fix_c_modulo(fix_c_div("".join(out)), var_types, func_ret_types)
 
 def build_concat_c(eksp, var_types, func_ret_types, list_lens):
     parts = split_concat_terms(eksp)
     def term_to_str(p):
-        p = preprocess_expr(p, list_lens)
+        p = preprocess_expr(p, list_lens, var_types, func_ret_types)
         if p.startswith('"') and p.endswith('"'):
             return p
-        if p.startswith(("niat_dict_get_str(", "niat_arg(", "niat_str_trim(", "niat_str_upper(", "niat_str_lower(", "niat_str_replace(")):
+        if p.startswith(("niat_dict_get_str(", "niat_arg(", "niat_baca(", "niat_str_trim(", "niat_str_upper(", "niat_str_lower(", "niat_str_replace(")):
+            return p
+        m_fc = re.match(r'^(\w+)\(', p)
+        if m_fc and func_ret_types.get(m_fc.group(1)) == "str":
             return p
         t = var_types.get(p)
         if t == "str":
@@ -703,6 +1018,7 @@ def transpile_ke_c(kode):
     global_types = {}
     func_ret_types = {}
     list_lens = {}
+    promoted_vars = set()
 
     def cari_selesai(start, end):
         level = 0
@@ -721,7 +1037,338 @@ def transpile_ke_c(kode):
             j += 1
         return pos_lain, end
 
-    def kompilasi_blok(start, end, out, var_types, indent="    ", is_main=False):
+    def cari_cabang_jika(start, end):
+        level = 0
+        cabang = [("if", start)]
+        j = start + 1
+        while j < end:
+            b = baris_list[j].strip()
+            if b.startswith(("jika ", "ulangi ", "untuk setiap ", "selama ", "tugas ")) or b == "coba":
+                level += 1
+            elif b == "selesai":
+                if level == 0:
+                    return cabang, j
+                level -= 1
+            elif level == 0:
+                if b.startswith("lain jika "):
+                    cabang.append(("elif", j))
+                elif b == "lain":
+                    cabang.append(("else", j))
+            j += 1
+        return cabang, end
+
+    def _format_atom_kondisi_c(atom, var_types):
+        atom = atom.strip()
+        m_str_cmp = re.match(r'^(\w+|\w+\([^)]*\))\s*(==|!=)\s*"([^"]*)"$', atom)
+        if m_str_cmp:
+            v_l, op_c, s_r = m_str_cmp.group(1), m_str_cmp.group(2), m_str_cmp.group(3)
+            if is_string_expr(v_l, var_types, func_ret_types):
+                return f'(strcmp({v_l}, "{s_r}") {op_c} 0)'
+        m_str_cmp_r = re.match(r'^"([^"]*)"\s*(==|!=)\s*(\w+|\w+\([^)]*\))$', atom)
+        if m_str_cmp_r:
+            s_l, op_c, v_r = m_str_cmp_r.group(1), m_str_cmp_r.group(2), m_str_cmp_r.group(3)
+            if is_string_expr(v_r, var_types, func_ret_types):
+                return f'(strcmp("{s_l}", {v_r}) {op_c} 0)'
+        m_var_cmp = re.match(r'^(\w+)\s*(==|!=)\s*(\w+)$', atom)
+        if m_var_cmp:
+            v_l, op_c, v_r = m_var_cmp.group(1), m_var_cmp.group(2), m_var_cmp.group(3)
+            if var_types.get(v_l) == "str" and var_types.get(v_r) == "str":
+                return f'(strcmp({v_l}, {v_r}) {op_c} 0)'
+        return atom
+
+    def format_kondisi_c(raw_cond, var_types):
+        kondisi = preprocess_expr(raw_cond.strip(), list_lens, var_types, func_ret_types)
+        parts, buf = [], []
+        in_str, depth, i, n = False, 0, 0, len(kondisi)
+        while i < n:
+            ch = kondisi[i]
+            if ch == '"' and (i == 0 or kondisi[i - 1] != '\\'):
+                in_str = not in_str
+                buf.append(ch)
+                i += 1
+            elif not in_str and ch in '([':
+                depth += 1
+                buf.append(ch)
+                i += 1
+            elif not in_str and ch in ')]':
+                depth -= 1
+                buf.append(ch)
+                i += 1
+            elif not in_str and depth == 0 and kondisi[i:i + 2] in ('&&', '||'):
+                parts.append((_format_atom_kondisi_c("".join(buf), var_types), f" {kondisi[i:i + 2]} "))
+                buf = []
+                i += 2
+            else:
+                buf.append(ch)
+                i += 1
+        parts.append((_format_atom_kondisi_c("".join(buf), var_types), ""))
+        return "".join(a + sep for a, sep in parts)
+
+    def _prescan_program():
+        fn_defs = {}
+        i = 0
+        n = len(baris_list)
+        while i < n:
+            b = baris_list[i].strip()
+            if b.startswith("tugas "):
+                m_f = re.match(r'^tugas\s+(\w+)\(([^)]*)\)$', b)
+                _, ps = cari_selesai(i, n)
+                if m_f:
+                    fn_defs[m_f.group(1)] = (i, ps, [a.strip() for a in m_f.group(2).split(",") if a.strip()])
+                i = ps + 1
+            else:
+                i += 1
+
+        p_vars = {}
+        p_fn_ret = {}
+        p_fn_str_params = {nm: set() for nm in fn_defs}
+        p_fn_float_params = {nm: False for nm in fn_defs}
+
+        for nm, (fi, ps, params) in fn_defs.items():
+            for _p in params:
+                _ep = re.escape(_p)
+                for _k in range(fi + 1, ps):
+                    _bk = baris_list[_k].strip()
+                    if (re.search(rf'\b{_ep}\s*(?:==|!=)\s*"', _bk)
+                            or re.search(rf'"\s*(?:==|!=)\s*{_ep}\b', _bk)
+                            or re.search(rf'"[^"]*"\s*\+\s*{_ep}\b', _bk)
+                            or re.search(rf'\b{_ep}\s*\+\s*"[^"]*"', _bk)
+                            or re.search(rf'\b(?:rapikan|trim|besar|upper|kecil|lower|ganti|replace|baca|read)\(\s*{_ep}\b', _bk)):
+                        p_fn_str_params[nm].add(_p)
+                        break
+
+        def _is_fn_body_float(fi, ps):
+            for _k in range(fi + 1, ps):
+                _bl = baris_list[_k].strip()
+                if not _bl or _bl.startswith("#"):
+                    continue
+                _nostr = re.sub(r'"(?:\\.|[^"\\])*"', '', _bl)
+                if '/' in _nostr or re.search(r'\d+\.\d+', _nostr):
+                    return True
+            return False
+
+        for _pass in range(3):
+            in_fn_end = -1
+            for _i, _raw in enumerate(baris_list):
+                if _i <= in_fn_end:
+                    continue
+                _b = _raw.strip()
+                if not _b or _b.startswith("#"):
+                    continue
+                if _b.startswith("tugas "):
+                    _, ps = cari_selesai(_i, n)
+                    in_fn_end = ps
+                    continue
+                _mfe = re.match(r'^untuk\s+setiap\s+(\w+)\s+(?:di|in)\s+(\w+)$', _b)
+                if _mfe:
+                    _it, _sr = _mfe.group(1), _mfe.group(2)
+                    p_vars[_it] = "double" if p_vars.get(_sr) == "list_double" else "str"
+                    continue
+                _mca = re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', _b)
+                if _mca:
+                    _k, _op, _rv = _mca.group(1), _mca.group(2), _mca.group(3).strip()
+                    if _op == "/=":
+                        p_vars[_k] = "double"
+                    elif _op == "+=" and is_string_expr(_rv, p_vars, p_fn_ret):
+                        p_vars[_k] = "str"
+                    else:
+                        _rp = preprocess_expr(_rv, list_lens, p_vars, p_fn_ret)
+                        if detect_num_type(_rp, p_vars, p_fn_ret) == "double":
+                            p_vars[_k] = "double"
+                    continue
+                _mtmb = re.match(r'^tambah\s+(.+?)\s+ke\s+(\w+)$', _b)
+                if _mtmb:
+                    _val_e, _vl = _mtmb.group(1).strip(), _mtmb.group(2)
+                    if p_vars.get(_vl) == "list_empty":
+                        p_vars[_vl] = "list_str" if is_string_expr(_val_e, p_vars, p_fn_ret) else "list_double"
+                    continue
+                if _b.startswith(("tampil ", "simpan ", "jika ", "lain ", "selama ", "ulangi ", "jalankan ", "kembali ", "berhenti", "lanjut", "coba", "tangkap", "selesai")):
+                    continue
+                _ma = re.match(r'^(\w+)\s*=\s*(.+)$', _b)
+                if _ma and not _ma.group(2).startswith("="):
+                    _k, _rv = _ma.group(1), _ma.group(2).strip()
+                    if re.match(r'^tanya\s+"', _rv) or re.match(r'^baca\s+', _rv):
+                        p_vars[_k] = "str"
+                    elif re.match(r'^jumlah\s+dari\s*\(', _rv):
+                        if p_vars.get(_k) != "double":
+                            p_vars[_k] = "long"
+                    elif re.match(r'^jumlah\s+dari\s+\w+$', _rv):
+                        p_vars[_k] = "double"
+                    elif _rv.startswith("{") and _rv.endswith("}"):
+                        p_vars[_k] = "dict"
+                    elif _rv.startswith("[") and _rv.endswith("]"):
+                        _inner = _rv[1:-1].strip()
+                        if not _inner:
+                            p_vars[_k] = p_vars.get(_k, "list_empty")
+                        else:
+                            _els = [e.strip() for e in _inner.split(",") if e.strip()]
+                            p_vars[_k] = "list_str" if all(e.startswith('"') and e.endswith('"') for e in _els) else "list_double"
+                    elif is_string_expr(_rv, p_vars, p_fn_ret):
+                        p_vars[_k] = "str"
+                    else:
+                        _rp = preprocess_expr(_rv, list_lens, p_vars, p_fn_ret)
+                        _nt = detect_num_type(_rp, p_vars, p_fn_ret)
+                        if p_vars.get(_k) != "double":
+                            p_vars[_k] = _nt
+
+            fn_has_calls = {nm: False for nm in fn_defs}
+            fn_all_int = {nm: True for nm in fn_defs}
+            for nm, (fi, ps, params) in fn_defs.items():
+                if _is_fn_body_float(fi, ps):
+                    fn_all_int[nm] = False
+
+            def _inspect_calls(line, scope_vars, owner_fn=None):
+                for nm, (fi, ps, params) in fn_defs.items():
+                    for cargs in _extract_calls_in_line(line, nm):
+                        if len(cargs) != len(params):
+                            if owner_fn != nm:
+                                fn_all_int[nm] = False
+                            continue
+                        is_self_rec = (owner_fn == nm)
+                        if is_self_rec and all(cargs[pi] == params[pi] for pi in range(len(params))):
+                            continue
+                        if not is_self_rec:
+                            fn_has_calls[nm] = True
+                        for pi, pn in enumerate(params):
+                            ae = cargs[pi].strip()
+                            if is_self_rec and ae == pn:
+                                continue
+                            if is_string_expr(ae, scope_vars, p_fn_ret):
+                                p_fn_str_params[nm].add(pn)
+                                continue
+                            if not ae or '.' in ae or '/' in ae:
+                                fn_all_int[nm] = False
+                            else:
+                                _ap = preprocess_expr(ae, list_lens, scope_vars, p_fn_ret)
+                                if detect_num_type(_ap, scope_vars, p_fn_ret) == "double":
+                                    fn_all_int[nm] = False
+
+            active_fn = None
+            active_end = -1
+            local_scope = p_vars
+            for _i, _raw in enumerate(baris_list):
+                _b = _raw.strip()
+                if not _b or _b.startswith("#"):
+                    continue
+                if active_fn is not None and _i >= active_end:
+                    active_fn = None
+                    local_scope = p_vars
+                if active_fn is None and _b.startswith("tugas "):
+                    m_f = re.match(r'^tugas\s+(\w+)\(([^)]*)\)$', _b)
+                    _, ps = cari_selesai(_i, n)
+                    if m_f:
+                        active_fn = m_f.group(1)
+                        active_end = ps
+                        local_scope = dict(p_vars)
+                        _fnt = "long" if (fn_all_int[active_fn] and not p_fn_float_params[active_fn]) else "double"
+                        for p in fn_defs[active_fn][2]:
+                            local_scope[p] = "str" if p in p_fn_str_params[active_fn] else _fnt
+                    continue
+                if active_fn is not None:
+                    _ma = re.match(r'^(\w+)\s*=\s*(.+)$', _b)
+                    if _ma and not _ma.group(2).startswith("=") and not _b.startswith(("jika ", "lain ", "selama ", "untuk ", "ulangi ", "tampil ", "simpan ", "kembali ")):
+                        _lk, _rv = _ma.group(1), _ma.group(2).strip()
+                        if is_string_expr(_rv, local_scope, p_fn_ret):
+                            local_scope[_lk] = "str"
+                        else:
+                            _rp = preprocess_expr(_rv, list_lens, local_scope, p_fn_ret)
+                            local_scope[_lk] = detect_num_type(_rp, local_scope, p_fn_ret)
+                _inspect_calls(_b, local_scope, active_fn)
+
+            for nm, (fi, ps, params) in fn_defs.items():
+                has_ret = any(baris_list[k].strip().startswith("kembali ") for k in range(fi + 1, ps))
+                f_is_long = (not _is_fn_body_float(fi, ps)) and fn_has_calls[nm] and fn_all_int[nm]
+                p_fn_float_params[nm] = not f_is_long
+                if not has_ret:
+                    continue
+                fn_num_t = "long" if f_is_long else "double"
+                sc = dict(p_vars)
+                for p in params:
+                    sc[p] = "str" if p in p_fn_str_params[nm] else fn_num_t
+                r_str = False
+                r_dbl = (fn_num_t == "double")
+                for k in range(fi + 1, ps):
+                    bk = baris_list[k].strip()
+                    if bk.startswith("kembali "):
+                        re_e = bk[8:].strip()
+                        if is_string_expr(re_e, sc, p_fn_ret):
+                            r_str = True
+                        elif detect_num_type(preprocess_expr(re_e, list_lens, sc, p_fn_ret), sc, p_fn_ret) == "double":
+                            r_dbl = True
+                    elif not bk.startswith(("jika ", "lain ", "selama ", "untuk ", "ulangi ", "tugas ", "tampil ", "simpan ", "tambah ", "jalankan ", "#")):
+                        _ma = re.match(r'^(\w+)\s*=\s*(.+)$', bk)
+                        if _ma and not _ma.group(2).startswith("="):
+                            _rv = _ma.group(2).strip()
+                            if is_string_expr(_rv, sc, p_fn_ret):
+                                sc[_ma.group(1)] = "str"
+                            else:
+                                _nt = detect_num_type(preprocess_expr(_rv, list_lens, sc, p_fn_ret), sc, p_fn_ret)
+                                sc[_ma.group(1)] = _nt
+                                if _nt == "double":
+                                    r_dbl = True
+                p_fn_ret[nm] = "str" if r_str else ("long" if (not r_dbl and not _is_fn_body_float(fi, ps)) else "double")
+
+        return p_vars, p_fn_str_params, p_fn_float_params, p_fn_ret
+
+    def _should_promote_double(v, from_idx, to_idx, base_types, in_main):
+        ev = re.escape(v)
+        scan_t = dict(base_types)
+        in_fn = False
+        fn_lvl = 0
+        for _k in range(from_idx, to_idx):
+            _bk = baris_list[_k].strip()
+            if not _bk or _bk.startswith("#"):
+                continue
+            if in_main and not in_fn and _bk.startswith("tugas "):
+                in_fn = True
+                fn_lvl = 1
+                continue
+            if in_fn:
+                if _bk.startswith(("jika ", "ulangi ", "untuk setiap ", "selama ", "tugas ")) or _bk == "coba":
+                    fn_lvl += 1
+                elif _bk == "selesai":
+                    fn_lvl -= 1
+                    if fn_lvl == 0:
+                        in_fn = False
+                continue
+            _mfe = re.match(r'^untuk\s+setiap\s+(\w+)\s+(?:di|in)\s+(\w+)$', _bk)
+            if _mfe:
+                _it, _sr = _mfe.group(1), _mfe.group(2)
+                if scan_t.get(_sr) == "list_double":
+                    scan_t[_it] = "double"
+                elif scan_t.get(_sr) == "list_str":
+                    scan_t[_it] = "str"
+                continue
+            _mca = re.match(rf'^{ev}\s*(\+=|-=|\*=|/=)\s*(.+)$', _bk)
+            if _mca:
+                if _mca.group(1) == "/=":
+                    return True
+                _rp = preprocess_expr(_mca.group(2).strip(), list_lens, scan_t, func_ret_types)
+                if detect_num_type(_rp, scan_t, func_ret_types) == "double":
+                    return True
+                continue
+            _ma = re.match(r'^(\w+)\s*=\s*(.+)$', _bk)
+            if _ma and not _ma.group(2).startswith("="):
+                _lk, _rv = _ma.group(1), _ma.group(2).strip()
+                if re.match(r'^\[', _rv) or _rv.startswith("{"):
+                    continue
+                if re.match(r'^jumlah\s+dari\s+\w+$', _rv):
+                    scan_t[_lk] = "double"
+                    if _lk == v:
+                        return True
+                    continue
+                if is_string_expr(_rv, scan_t, func_ret_types):
+                    scan_t[_lk] = "str"
+                else:
+                    _rp = preprocess_expr(_rv, list_lens, scan_t, func_ret_types)
+                    _nt = detect_num_type(_rp, scan_t, func_ret_types)
+                    if _lk == v and _nt == "double":
+                        return True
+                    if _lk != v:
+                        scan_t[_lk] = _nt
+        return False
+
+    def kompilasi_blok(start, end, out, var_types, indent="    ", is_main=False, ret_type="double"):
         idx = start
         loop_counter = 0
         while idx < end:
@@ -736,23 +1383,66 @@ def transpile_ke_c(kode):
                 if m_fn:
                     nama_fn = m_fn.group(1)
                     params = [a.strip() for a in m_fn.group(2).split(",") if a.strip()]
-                    param_sig = ", ".join(f"double {p}" for p in params)
+                    str_params = set(prescan_fn_str_params.get(nama_fn, set()))
                     has_return = any(baris_list[k].strip().startswith("kembali ") for k in range(idx + 1, pos_selesai))
-                    ret_c = "double" if has_return else "void"
-                    if has_return:
-                        func_ret_types[nama_fn] = "double"
+                    body_lines = [baris_list[_k].strip() for _k in range(idx + 1, pos_selesai)]
+                    body_has_float_op = any(
+                        (not _bl.startswith("#")) and (
+                            '/' in re.sub(r'"(?:\\.|[^"\\])*"', '', _bl)
+                            or re.search(r'\d+\.\d+', re.sub(r'"(?:\\.|[^"\\])*"', '', _bl))
+                        )
+                        for _bl in body_lines
+                    )
+                    fn_num_type = "long" if (not body_has_float_op and not prescan_fn_float_params.get(nama_fn, True)) else "double"
+                    param_sig = ", ".join(f"{'char*' if p in str_params else fn_num_type} {p}" for p in params)
                     fn_types = dict(var_types)
                     for p in params:
-                        fn_types[p] = "double"
+                        fn_types[p] = "str" if p in str_params else fn_num_type
+                    scan_types = dict(fn_types)
+                    ret_is_str = False
+                    ret_has_double = (fn_num_type == "double")
+                    merged_ret = {**prescan_fn_ret, **func_ret_types}
+                    for _bk in body_lines:
+                        if _bk.startswith("kembali "):
+                            _re = _bk[8:].strip()
+                            if is_string_expr(_re, scan_types, merged_ret):
+                                ret_is_str = True
+                            elif detect_num_type(preprocess_expr(_re, list_lens, scan_types, merged_ret), scan_types, merged_ret) == "double":
+                                ret_has_double = True
+                        elif not _bk.startswith(("jika ", "lain ", "selama ", "untuk ", "ulangi ", "tugas ", "tampil ", "simpan ", "tambah ", "jalankan ", "#")):
+                            _ma = re.match(r'^(\w+)\s*=\s*(.+)$', _bk)
+                            if _ma and not _ma.group(2).startswith("="):
+                                _rv = _ma.group(2).strip()
+                                if is_string_expr(_rv, scan_types, merged_ret):
+                                    scan_types[_ma.group(1)] = "str"
+                                else:
+                                    _nt = detect_num_type(preprocess_expr(_rv, list_lens, scan_types, merged_ret), scan_types, merged_ret)
+                                    scan_types[_ma.group(1)] = _nt
+                                    if _nt == "double":
+                                        ret_has_double = True
+                    ret_kind = "str" if ret_is_str else ("long" if (not ret_has_double and not body_has_float_op) else "double")
+                    if has_return and prescan_fn_ret.get(nama_fn) == "str":
+                        ret_kind = "str"
+                    elif has_return and prescan_fn_ret.get(nama_fn) == "double" and ret_kind == "long":
+                        ret_kind = "double"
+                    ret_c = ("char*" if ret_kind == "str" else ret_kind) if has_return else "void"
+                    if has_return:
+                        func_ret_types[nama_fn] = ret_kind
                     fn_body = []
-                    kompilasi_blok(idx + 1, pos_selesai, fn_body, fn_types, "    ", False)
+                    kompilasi_blok(idx + 1, pos_selesai, fn_body, fn_types, "    ", False, ret_kind)
                     funcs_c.append(f"static {ret_c} {nama_fn}({param_sig}) {{\n" + "\n".join(fn_body) + "\n}\n")
                 idx = pos_selesai + 1
                 continue
 
             if baris.startswith("kembali "):
-                eksp = preprocess_expr(baris[8:].strip(), list_lens)
-                out.append(f"{indent}return (double)({eksp});")
+                raw_ret = baris[8:].strip()
+                if ret_type == "str":
+                    eksp_r = preprocess_expr(raw_ret, list_lens, var_types, func_ret_types)
+                    c_ret = build_concat_c(eksp_r, var_types, func_ret_types, list_lens) if len(split_concat_terms(eksp_r)) > 1 else eksp_r
+                    out.append(f"{indent}return {c_ret};")
+                else:
+                    eksp = preprocess_expr(raw_ret, list_lens, var_types, func_ret_types)
+                    out.append(f"{indent}return ({'long' if ret_type == 'long' else 'double'})({eksp});")
                 idx += 1
 
             elif baris == "berhenti":
@@ -770,19 +1460,23 @@ def transpile_ke_c(kode):
 
             elif baris.startswith("tampil "):
                 eksp = baris[7:].strip()
-                if eksp.startswith('"') and eksp.endswith('"') and '+' not in eksp:
-                    fmt, args = fmt_to_printf(eksp[1:-1], var_types)
+                _t_parts = split_concat_terms(eksp)
+                if len(_t_parts) == 1 and eksp.startswith('"') and eksp.endswith('"'):
+                    fmt, args = fmt_to_printf(eksp[1:-1], var_types, promoted_vars)
                     if args:
                         out.append(f'{indent}printf("{fmt}\\n", {", ".join(args)});')
                     else:
                         out.append(f'{indent}printf("{fmt}\\n");')
-                elif is_string_expr(eksp, var_types):
-                    c_str = build_concat_c(eksp, var_types, func_ret_types, list_lens) if '+' in eksp else eksp
+                elif is_string_expr(eksp, var_types, func_ret_types):
+                    eksp_p_str = preprocess_expr(eksp, list_lens)
+                    c_str = build_concat_c(eksp_p_str, var_types, func_ret_types, list_lens) if len(_t_parts) > 1 else eksp_p_str
                     out.append(f'{indent}printf("%s\\n", {c_str});')
                 else:
-                    eksp_p = preprocess_expr(eksp, list_lens)
+                    eksp_p = preprocess_expr(eksp, list_lens, var_types, func_ret_types)
                     t = var_types.get(eksp_p) if re.match(r'^\w+$', eksp_p) else detect_num_type(eksp_p, var_types, func_ret_types)
-                    if t == "double" or '[' in eksp_p:
+                    if eksp_p in promoted_vars and t == "double":
+                        out.append(f'{indent}printf("%s\\n", niat_str_auto({eksp_p}));')
+                    elif t == "double" or '[' in eksp_p:
                         out.append(f'{indent}printf("%.2f\\n", (double)({eksp_p}));')
                     else:
                         out.append(f'{indent}printf("%ld\\n", (long)({eksp_p}));')
@@ -800,17 +1494,34 @@ def transpile_ke_c(kode):
                     else:
                         c_val = f"(double)({preprocess_expr(v_expr, list_lens)})"
                     if var_types.get(v_list) == "list_str":
-                        out.append(f"{indent}niat_str_list_push(&{v_list}, &{len_var}, &{cap_var}, {v_expr});")
+                        _vp = preprocess_expr(v_expr, list_lens)
+                        _cs = build_concat_c(_vp, var_types, func_ret_types, list_lens) if len(split_concat_terms(_vp)) > 1 else _vp
+                        out.append(f"{indent}niat_str_list_push(&{v_list}, &{len_var}, &{cap_var}, {_cs});")
                     else:
                         out.append(f"{indent}niat_list_push(&{v_list}, &{len_var}, &{cap_var}, {c_val});")
                 idx += 1
 
             elif baris.startswith("simpan "):
-                m_s = re.match(r'^simpan\s+"([^"]+)"\s+"([^"]*)"$', baris)
-                if m_s:
-                    path, teks = m_s.group(1), m_s.group(2)
-                    fmt, args = fmt_to_printf(teks, var_types)
-                    out.append(f'{indent}{{ char _buf[1024]; snprintf(_buf, sizeof(_buf), "{fmt}"' + (f', {", ".join(args)}' if args else '') + f'); niat_simpan("{path}", _buf); }}')
+                m_s_lit = re.match(r'^simpan\s+"([^"]+)"\s+(.+)$', baris)
+                m_s_var = re.match(r'^simpan\s+(\w+)\s+(.+)$', baris)
+                if m_s_lit:
+                    c_path, raw_val = f'"{m_s_lit.group(1)}"', m_s_lit.group(2).strip()
+                elif m_s_var:
+                    c_path, raw_val = m_s_var.group(1), m_s_var.group(2).strip()
+                else:
+                    c_path, raw_val = None, None
+                if c_path is not None:
+                    if len(split_concat_terms(raw_val)) == 1 and raw_val.startswith('"') and raw_val.endswith('"'):
+                        fmt, args = fmt_to_printf(raw_val[1:-1], var_types, promoted_vars)
+                        out.append(f'{indent}{{ char _buf[1024]; snprintf(_buf, sizeof(_buf), "{fmt}"' + (f', {", ".join(args)}' if args else '') + f'); niat_simpan({c_path}, _buf); }}')
+                    elif is_string_expr(raw_val, var_types, func_ret_types):
+                        _vp = preprocess_expr(raw_val, list_lens)
+                        _cs = build_concat_c(_vp, var_types, func_ret_types, list_lens) if len(split_concat_terms(_vp)) > 1 else _vp
+                        out.append(f"{indent}niat_simpan({c_path}, {_cs});")
+                    else:
+                        _vp = preprocess_expr(raw_val, list_lens)
+                        _fn = "niat_str_double" if detect_num_type(_vp, var_types, func_ret_types) == "double" else "niat_str_long"
+                        out.append(f"{indent}niat_simpan({c_path}, {_fn}({_vp}));")
                 idx += 1
 
             elif baris.startswith("ulangi "):
@@ -825,15 +1536,101 @@ def transpile_ke_c(kode):
                 idx = pos_selesai + 1
 
             elif baris.startswith("selama "):
-                kondisi = preprocess_expr(baris[7:].strip(), list_lens)
+                kondisi = format_kondisi_c(baris[7:], var_types)
                 _, pos_selesai = cari_selesai(idx, end)
-                out.append(f"{indent}while ({kondisi}) {{")
-                kompilasi_blok(idx + 1, pos_selesai, out, var_types, indent + "    ")
-                out.append(f"{indent}}}")
+                _slice = [baris_list[_k].strip() for _k in range(idx + 1, pos_selesai)]
+                _unsafe_loop = any(_b.startswith(("tugas ", "coba", "kembali ")) for _b in _slice)
+                _inv_vars = []
+                if not _unsafe_loop:
+                    for _v, _vt in sorted(var_types.items()):
+                        if _vt != "double" or len(_inv_vars) >= 4:
+                            continue
+                        if re.search(rf'\b{re.escape(_v)}\b', kondisi):
+                            continue
+                        _used_mod = False
+                        _safe_use = True
+                        for _b in _slice:
+                            if not _b or _b.startswith("#"):
+                                continue
+                            if not re.search(rf'\b{re.escape(_v)}\b', _b):
+                                continue
+                            if re.match(rf'^{re.escape(_v)}\s*(?:=|\+=|-=|\*=|/=)(?!=)', _b) or re.match(rf'^tambah\s+.+\s+ke\s+{re.escape(_v)}$', _b):
+                                _safe_use = False
+                                break
+                            if ('"' in _b or '/' in _b or re.search(r'\b\w+\s*\(', _b)
+                                    or _b.startswith(("tampil ", "simpan ", "kembali ", "jalankan ", "tambah "))):
+                                _safe_use = False
+                                break
+                            if re.search(r'(?<!%)%(?![=%])', _b):
+                                _used_mod = True
+                        if _used_mod and _safe_use:
+                            _inv_vars.append(_v)
+                _fast_accs = []
+                if not _unsafe_loop and _inv_vars:
+                    for _v, _vt in sorted(var_types.items()):
+                        if _vt != "double" or _v not in promoted_vars or _v in _inv_vars or len(_fast_accs) >= 2:
+                            continue
+                        if re.search(rf'\b{re.escape(_v)}\b', kondisi):
+                            continue
+                        _ok_acc = True
+                        _saw_upd = False
+                        for _b in _slice:
+                            if not _b or _b.startswith("#"):
+                                continue
+                            if not re.search(rf'\b{re.escape(_v)}\b', _b):
+                                continue
+                            _ma = re.match(rf'^{re.escape(_v)}\s*=\s*(.+)$', _b)
+                            if (not _ma or _ma.group(1).startswith("=") or '"' in _b or '/' in _b
+                                    or re.search(r'\d+\.\d+', _b) or re.search(r'\b\w+\s*\(', _b)
+                                    or '%' not in _ma.group(1)):
+                                _ok_acc = False
+                                break
+                            _rhs_toks = re.findall(r'\b[a-zA-Z_]\w*\b', _ma.group(1))
+                            if any(tok != _v and tok not in _inv_vars and var_types.get(tok) != "long" for tok in _rhs_toks):
+                                _ok_acc = False
+                                break
+                            _saw_upd = True
+                        if _ok_acc and _saw_upd:
+                            _fast_accs.append(_v)
+                if _inv_vars:
+                    _all_chk = _inv_vars + _fast_accs
+                    _cond_parts = [
+                        f"({_v} >= -9007199254740992.0 && {_v} <= 9007199254740992.0 && {_v} == (double)(long){_v})"
+                        for _v in _all_chk
+                    ]
+                    out.append(f"{indent}if ({' && '.join(_cond_parts)}) {{")
+                    for _v in _all_chk:
+                        out.append(f"{indent}    long _li_{_v} = (long){_v};")
+                    _orig_slice = list(baris_list[idx + 1:pos_selesai])
+                    _fast_types = dict(var_types)
+                    try:
+                        for _off, _raw in enumerate(_orig_slice):
+                            _ns = _raw
+                            for _v in _all_chk:
+                                _ns = re.sub(rf'\b{re.escape(_v)}\b', f'_li_{_v}', _ns)
+                            baris_list[idx + 1 + _off] = _ns
+                        for _v in _all_chk:
+                            _fast_types[f"_li_{_v}"] = "long"
+                        out.append(f"{indent}    while ({kondisi}) {{")
+                        kompilasi_blok(idx + 1, pos_selesai, out, _fast_types, indent + "        ", False, ret_type)
+                        out.append(f"{indent}    }}")
+                    finally:
+                        baris_list[idx + 1:pos_selesai] = _orig_slice
+                    for _v in _fast_accs:
+                        out.append(f"{indent}    {_v} = (double)_li_{_v};")
+                    out.append(f"{indent}}} else {{")
+                    out.append(f"{indent}    while ({kondisi}) {{")
+                    kompilasi_blok(idx + 1, pos_selesai, out, dict(var_types), indent + "        ", False, ret_type)
+                    out.append(f"{indent}    }}")
+                    out.append(f"{indent}}}")
+                else:
+                    out.append(f"{indent}while ({kondisi}) {{")
+                    kompilasi_blok(idx + 1, pos_selesai, out, var_types, indent + "    ", False, ret_type)
+                    out.append(f"{indent}}}")
                 idx = pos_selesai + 1
 
             elif baris.startswith("untuk setiap "):
-                m_fe = re.match(r'^untuk\s+setiap\s+(\w+)\s+di\s+(\w+)$', baris)
+                m_fe = re.match(r'^untuk\s+setiap\s+(\w+)\s+(?:di|in)\s+(\w+)$', baris)
                 _, pos_selesai = cari_selesai(idx, end)
                 if m_fe:
                     v_item, v_src = m_fe.group(1), m_fe.group(2)
@@ -898,30 +1695,33 @@ def transpile_ke_c(kode):
                 idx = pos_selesai + 1
 
             elif baris.startswith("jika "):
-                kondisi = preprocess_expr(baris[5:].strip(), list_lens)
-                m_str_cmp = re.match(r'^(\w+)\s*(==|!=)\s*"([^"]*)"$', kondisi)
-                if m_str_cmp:
-                    v_l, op_c, s_r = m_str_cmp.group(1), m_str_cmp.group(2), m_str_cmp.group(3)
-                    if var_types.get(v_l) == "str":
-                        kondisi = f'(strcmp({v_l}, "{s_r}") {op_c} 0)'
-                else:
-                    m_var_cmp = re.match(r'^(\w+)\s*(==|!=)\s*(\w+)$', kondisi)
-                    if m_var_cmp:
-                        v_l, op_c, v_r = m_var_cmp.group(1), m_var_cmp.group(2), m_var_cmp.group(3)
-                        if var_types.get(v_l) == "str" and var_types.get(v_r) == "str":
-                            kondisi = f'(strcmp({v_l}, {v_r}) {op_c} 0)' 
-                pos_lain, pos_selesai = cari_selesai(idx, end)
-                out.append(f"{indent}if ({kondisi}) {{")
-                batas = pos_lain if pos_lain != -1 else pos_selesai
-                kompilasi_blok(idx + 1, batas, out, var_types, indent + "    ")
-                if pos_lain != -1:
-                    out.append(f"{indent}}} else {{")
-                    kompilasi_blok(pos_lain + 1, pos_selesai, out, var_types, indent + "    ")
+                cabang, pos_selesai = cari_cabang_jika(idx, end)
+                for _ci, (_kind, _line_idx) in enumerate(cabang):
+                    _next_idx = cabang[_ci + 1][1] if _ci + 1 < len(cabang) else pos_selesai
+                    if _kind == "if":
+                        _k = format_kondisi_c(baris_list[_line_idx].strip()[5:], var_types)
+                        out.append(f"{indent}if ({_k}) {{")
+                    elif _kind == "elif":
+                        _k = format_kondisi_c(baris_list[_line_idx].strip()[10:], var_types)
+                        out.append(f"{indent}}} else if ({_k}) {{")
+                    else:
+                        out.append(f"{indent}}} else {{")
+                    kompilasi_blok(_line_idx + 1, _next_idx, out, var_types, indent + "    ")
                 out.append(f"{indent}}}")
                 idx = pos_selesai + 1
 
             elif re.match(r'^(\w+)\(([^)]*)\)$', baris):
                 out.append(f"{indent}{baris};")
+                idx += 1
+
+            elif re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris):
+                m_ca = re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris)
+                kiri_ca, op_ca, kanan_ca = m_ca.group(1), m_ca.group(2), m_ca.group(3).strip()
+                if op_ca == "+=" and var_types.get(kiri_ca) == "str":
+                    c_cat = build_concat_c(f"{kiri_ca} + {kanan_ca}", var_types, func_ret_types, list_lens)
+                    out.append(f"{indent}{kiri_ca} = {c_cat};")
+                else:
+                    out.append(f"{indent}{kiri_ca} {op_ca} {preprocess_expr(kanan_ca, list_lens, var_types, func_ret_types)};")
                 idx += 1
 
             elif "=" in baris:
@@ -957,6 +1757,19 @@ def transpile_ke_c(kode):
                     cap_var = f"{kiri}_cap"
                     list_lens[kiri] = len_var
                     is_str_list = len(elems) > 0 and all(e.startswith('"') and e.endswith('"') for e in elems)
+                    if len(elems) == 0:
+                        _scan_lt = dict(var_types)
+                        for _k in range(idx + 1, end):
+                            _bk = baris_list[_k].strip()
+                            _mt = re.match(rf'^tambah\s+(.+?)\s+ke\s+{re.escape(kiri)}$', _bk)
+                            if _mt and is_string_expr(_mt.group(1).strip(), _scan_lt, func_ret_types):
+                                is_str_list = True
+                                break
+                            if _bk.startswith(("jika ", "lain ", "selama ", "untuk ", "ulangi ", "tugas ", "tampil ", "simpan ", "kembali ", "jalankan ", "#")):
+                                continue
+                            _ma = re.match(r'^(\w+)\s*=\s*(.+)$', _bk)
+                            if _ma and not _ma.group(2).startswith("="):
+                                _scan_lt[_ma.group(1)] = "str" if is_string_expr(_ma.group(2).strip(), _scan_lt, func_ret_types) else "double"
                     if is_str_list:
                         var_types[kiri] = "list_str"
                         n_el = len(elems)
@@ -995,17 +1808,20 @@ def transpile_ke_c(kode):
                         var_types[kiri] = "double"
                     else:
                         out.append(f"{indent}{kiri} = niat_jumlah_list({v_src}, {len_var});")
-                elif is_string_expr(kanan, var_types):
+                elif is_string_expr(kanan, var_types, func_ret_types):
                     kanan_p_str = preprocess_expr(kanan, list_lens)
-                    c_val = build_concat_c(kanan_p_str, var_types, func_ret_types, list_lens) if '+' in kanan_p_str else kanan_p_str
+                    c_val = build_concat_c(kanan_p_str, var_types, func_ret_types, list_lens) if len(split_concat_terms(kanan_p_str)) > 1 else kanan_p_str
                     if kiri not in var_types:
                         out.append(f"{indent}char* {kiri} = {c_val};")
                         var_types[kiri] = "str"
                     else:
                         out.append(f"{indent}{kiri} = {c_val};")
                 else:
-                    kanan_p = preprocess_expr(kanan, list_lens)
+                    kanan_p = preprocess_expr(kanan, list_lens, var_types, func_ret_types)
                     nt = detect_num_type(kanan_p, var_types, func_ret_types)
+                    if kiri not in var_types and nt == "long" and _should_promote_double(kiri, idx + 1, end, var_types, is_main):
+                        nt = "double"
+                        promoted_vars.add(kiri)
                     c_type = "double" if nt == "double" else "long"
                     if kiri not in var_types:
                         out.append(f"{indent}{c_type} {kiri} = {kanan_p};")
@@ -1016,6 +1832,7 @@ def transpile_ke_c(kode):
             else:
                 idx += 1
 
+    prescan_vars, prescan_fn_str_params, prescan_fn_float_params, prescan_fn_ret = _prescan_program()
     kompilasi_blok(0, len(baris_list), main_c, global_types, "    ", True)
     free_stmts = [f"    free({v});" for v, t in global_types.items() if t in ("list_double", "list_str")]
     free_block = ("\n" + "\n".join(free_stmts)) if free_stmts else ""
@@ -1030,8 +1847,11 @@ def build_niat(file_nt, keep_c=False):
     with open(file_c, 'w', encoding='utf-8') as f:
         f.write(kode_c)
 
-    print(f"[Niat v1.2] Generated {file_c} -> compiling binary '{base}'...")
-    res = subprocess.run(["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", base], capture_output=True, text=True)
+    print(f"[Niat v1.2.4] Generated {file_c} -> compiling binary '{base}'...")
+    gcc_cmd = ["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", base]
+    if kode_c.count("niat_fmod(") > 1:
+        gcc_cmd.append("-lm")
+    res = subprocess.run(gcc_cmd, capture_output=True, text=True)
     if res.returncode != 0:
         print("[Niat Error] Gagal compile dengan gcc:\n" + res.stderr)
         sys.exit(1)
@@ -1043,7 +1863,7 @@ def build_niat(file_nt, keep_c=False):
         c_status = f"(menyimpan {file_c})"
 
     ukuran = os.path.getsize(base)
-    print(f"[Niat v1.2] Selesai! Ukuran binary '{base}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
+    print(f"[Niat v1.2.4] Selesai! Ukuran binary '{base}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--build":
