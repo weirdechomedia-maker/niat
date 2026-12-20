@@ -423,10 +423,11 @@ static inline char* niat_str_auto(double v) {
     static char _nb[32][64];
     static int _ni = 0;
     char* buf = _nb[(_ni++) & 31];
-    if (v >= -9007199254740992.0 && v <= 9007199254740992.0 && v == (double)(long)v)
-        snprintf(buf, 64, "%ld", (long)v);
-    else
-        snprintf(buf, 64, "%.2f", v);
+    snprintf(buf, 64, "%.15g", v);
+    if (isfinite(v) && strchr(buf, '.') == NULL && strchr(buf, 'e') == NULL && strchr(buf, 'E') == NULL) {
+        size_t len = strlen(buf);
+        if (len + 2 < 64) { buf[len] = '.'; buf[len + 1] = '0'; buf[len + 2] = '\0'; }
+    }
     return buf;
 }
 static inline char* niat_str_trim(const char* s) {
@@ -606,7 +607,7 @@ static inline char* niat_dict_get_str(const NiatDict* d, const char* k) {
         if (strcmp(d->keys[i], k) == 0) {
             if (d->is_str[i]) return d->str_vals[i];
             char* buf = (char*)malloc(64);
-            snprintf(buf, 64, "%.2f", d->num_vals[i]);
+            snprintf(buf, 64, "%s", niat_str_auto(d->num_vals[i]));
             return buf;
         }
     }
@@ -658,7 +659,7 @@ static char* niat_str_long(long v) {
 static char* niat_str_double(double v) {
     char* buf = (char*)malloc(64);
     if (!buf) exit(1);
-    snprintf(buf, 64, "%.2f", v);
+    return niat_str_auto(v);
     return buf;
 }
 '''
@@ -736,8 +737,8 @@ def fmt_to_printf(teks, var_types, promoted_vars=None):
             fmt += "%s"
             args.append(v)
         elif t == "double":
-            fmt += "%.2f"
-            args.append(v)
+            fmt += "%s"
+            args.append(f"niat_str_auto({v})")
         else:
             fmt += "%ld"
             args.append(v)
@@ -1477,7 +1478,7 @@ def transpile_ke_c(kode):
                     if eksp_p in promoted_vars and t == "double":
                         out.append(f'{indent}printf("%s\\n", niat_str_auto({eksp_p}));')
                     elif t == "double" or '[' in eksp_p:
-                        out.append(f'{indent}printf("%.2f\\n", (double)({eksp_p}));')
+                        out.append(f'{indent}printf("%s\\n", niat_str_auto((double)({eksp_p})));')
                     else:
                         out.append(f'{indent}printf("%ld\\n", (long)({eksp_p}));')
                 idx += 1

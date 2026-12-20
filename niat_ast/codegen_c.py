@@ -260,8 +260,8 @@ class CCodeGen:
                     fmt_parts.append("%s")
                     args.append(v)
                 elif t == "double":
-                    fmt_parts.append("%.2f")
-                    args.append(v)
+                    fmt_parts.append("%s")
+                    args.append(f"niat_str_auto({v})")
                 else:
                     fmt_parts.append("%ld")
                     args.append(v)
@@ -514,8 +514,8 @@ class CCodeGen:
                                 fmts.append("%s")
                                 args.append(f"niat_str_auto({ce})")
                             else:
-                                fmts.append("%.2f")
-                                args.append(f"(double)({ce})")
+                                fmts.append("%s")
+                                args.append(f"niat_str_auto({f"(double)({ce})"})")
                         else:
                             fmts.append("%ld")
                             args.append(f"(long)({ce})")
