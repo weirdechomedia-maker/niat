@@ -2,6 +2,9 @@ import os
 import subprocess
 import sys
 from .codegen_c import load_source_with_imports, transpile_ast_to_c
+from .diagnostics import format_diagnostic
+from .lexer import LexError
+from .parser import ParseError
 
 
 def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False):
@@ -18,7 +21,23 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         file_c = out_bin + ".c"
         label_bin = out_bin
 
-    kode_c = transpile_ast_to_c(kode, wasm=wasm)
+    try:
+        kode_c = transpile_ast_to_c(kode, wasm=wasm)
+    except (LexError, ParseError) as err:
+        err_code = "E0001" if isinstance(err, LexError) else "E0002"
+        print(
+            format_diagnostic(
+                file_path=file_nt,
+                source=kode,
+                message=str(err),
+                line=err.line,
+                col=err.col,
+                code=err_code,
+                use_color=sys.stderr.isatty(),
+            ),
+            file=sys.stderr,
+        )
+        sys.exit(1)
     with open(file_c, "w", encoding="utf-8") as f:
         f.write(kode_c)
 
