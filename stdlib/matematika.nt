@@ -1,0 +1,11 @@
+tugas tambah(a, b)
+    kembali a + b
+selesai
+
+tugas kali(a, b)
+    kembali a * b
+selesai
+
+tugas kuadrat(x)
+    kembali x * x
+selesai

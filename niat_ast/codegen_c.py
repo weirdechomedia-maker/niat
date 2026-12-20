@@ -34,7 +34,26 @@ def load_source_with_imports(file_nt: str, visited: Optional[Set[str]] = None) -
     for ln in lines:
         m = re.match(r'^\s*(?:impor|import)\s+"([^"]+)"\s*$', ln)
         if m:
-            inc = os.path.join(base_dir, m.group(1))
+            raw_inc = m.group(1)
+            stdlib_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "stdlib")
+            candidates = [raw_inc] if raw_inc.endswith(".nt") else [raw_inc, raw_inc + ".nt"]
+            inc = None
+            for cand in candidates:
+                if os.path.isabs(cand):
+                    if os.path.exists(cand):
+                        inc = cand
+                        break
+                else:
+                    local_c = os.path.join(base_dir, cand)
+                    std_c = os.path.join(stdlib_dir, cand)
+                    if os.path.exists(local_c):
+                        inc = local_c
+                        break
+                    if os.path.exists(std_c):
+                        inc = std_c
+                        break
+            if inc is None:
+                inc = raw_inc if os.path.isabs(raw_inc) else os.path.join(base_dir, raw_inc)
             out.append(load_source_with_imports(inc, visited))
         else:
             out.append(ln)

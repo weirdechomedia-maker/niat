@@ -72,11 +72,28 @@ def proses_impor(file_path, sudah_diimpor=None):
         baris_list = f.read().splitlines()
 
     hasil = []
+    stdlib_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stdlib")
     for baris in baris_list:
-        m = re.match(r'^\s*impor\s+"([^"]+)"\s*$', baris)
+        m = re.match(r'^\s*(?:impor|import)\s+"([^"]+)"\s*$', baris)
         if m:
             target = m.group(1)
-            target_path = target if os.path.isabs(target) else os.path.join(base_dir, target)
+            candidates = [target] if target.endswith(".nt") else [target, target + ".nt"]
+            resolved = None
+            for cand in candidates:
+                if os.path.isabs(cand):
+                    if os.path.exists(cand):
+                        resolved = cand
+                        break
+                else:
+                    local_c = os.path.join(base_dir, cand)
+                    std_c = os.path.join(stdlib_dir, cand)
+                    if os.path.exists(local_c):
+                        resolved = local_c
+                        break
+                    if os.path.exists(std_c):
+                        resolved = std_c
+                        break
+            target_path = resolved if resolved else (target if os.path.isabs(target) else os.path.join(base_dir, target))
             hasil.append(proses_impor(target_path, sudah_diimpor))
         else:
             hasil.append(baris)
@@ -2101,7 +2118,7 @@ if __name__ == "__main__":
             from niat_ast.__main__ import build_ast
             build_ast(files[0], keep_c=keep_c, output=out_path)
     elif len(sys.argv) >= 2 and sys.argv[1] in ("-v", "--version", "version"):
-        print("Niat Language v1.3.3")
+        print("Niat Language v1.4.0")
     elif len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help", "help"):
         print("Pemakaian:")
         print("  niat                                             (mode interaktif / REPL)")
@@ -2115,7 +2132,7 @@ if __name__ == "__main__":
         kode = proses_impor(sys.argv[1])
         jalankan_niat(kode, sys.argv[2:])
     else:
-        print("Niat Language v1.3.3 — REPL Interaktif (ketik 'keluar' atau 'exit' untuk berhenti)")
+        print("Niat Language v1.4.0 — REPL Interaktif (ketik 'keluar' atau 'exit' untuk berhenti)")
         buffer = []
         while True:
             try:

@@ -49,6 +49,8 @@ def main():
             ("cetak_info_str_call", 'tugas cetak_info(pesan)\n    tampil pesan\nselesai\ncetak_info("halo niat")\n'),
             ("cetak_info_var_str", 'tugas cetak_info(pesan)\n    tampil pesan\nselesai\ns = rapikan("  halo var  ")\ncetak_info(s)\n'),
             ("five_promoted_doubles", 'a = 0\nb = 0\nc = 0\nd = 0\ne = 0\nf = 1 / 2\na = a + f\nb = b + f * 2\nc = c + f * 3\nd = d + f * 4\ne = e + f * 5\ntampil "{a} {b} {c} {d} {e}"\n'),
+            ("impor_stdlib_id", 'impor "matematika"\ntampil tambah(10, 5)\ntampil kuadrat(4)\n'),
+            ("import_stdlib_en", 'import "matematika"\nprint kali(3, 7)\n'),
         ]
         passed = 0
         for name, code in cases:

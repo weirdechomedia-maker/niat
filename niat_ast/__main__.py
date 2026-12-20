@@ -45,14 +45,14 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         clang_bin = "/data/data/com.termux/files/usr/bin/clang"
         if not os.path.exists(clang_bin):
             clang_bin = "clang"
-        print(f"[Niat v1.3-AST] Generated {file_c} -> compiling wasm '{label_bin}'...")
+        print(f"[Niat v1.4-AST] Generated {file_c} -> compiling wasm '{label_bin}'...")
         cmd = [clang_bin, "--target=wasm32", "-O3", "-nostdlib", "-Wl,--no-entry", "-Wl,--export-all", file_c, "-o", out_bin]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             print("[Niat AST Error] Gagal compile wasm dengan clang:\n" + res.stderr)
             sys.exit(1)
     else:
-        print(f"[Niat v1.3-AST] Generated {file_c} -> compiling binary '{label_bin}'...")
+        print(f"[Niat v1.4-AST] Generated {file_c} -> compiling binary '{label_bin}'...")
         gcc_cmd = ["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", out_bin]
         if True:
             gcc_cmd.append("-lm")
@@ -68,7 +68,7 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         c_status = f"(menyimpan {file_c})"
 
     ukuran = os.path.getsize(out_bin)
-    print(f"[Niat v1.3-AST] Selesai! Ukuran binary '{label_bin}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
+    print(f"[Niat v1.4-AST] Selesai! Ukuran binary '{label_bin}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
 
 
 def main():
