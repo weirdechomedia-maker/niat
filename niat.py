@@ -2101,11 +2101,13 @@ if __name__ == "__main__":
             from niat_ast.__main__ import build_ast
             build_ast(files[0], keep_c=keep_c, output=out_path)
     elif len(sys.argv) >= 2 and sys.argv[1] in ("-v", "--version", "version"):
-        print("Niat Language v1.3.1")
+        print("Niat Language v1.3.3")
     elif len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help", "help"):
         print("Pemakaian:")
+        print("  niat                                             (mode interaktif / REPL)")
         print("  niat <file.nt>                                   (jalankan langsung)")
-        print("  niat --build <file.nt> [--keep-c] [-o out]       (default: engine AST v1.3)")
+        print("  niat --build <file.nt> [--keep-c] [-o out]       (compile native via AST + C)")
+        print("  niat --wasm <file.nt> [-o out.wasm]              (compile WebAssembly 0-import)")
         print("  niat --build <file.nt> --legacy [--keep-c]       (fallback: engine regex v1.2.4)")
         print("  niat --version | -v | version                    (tampilkan versi)")
         print("  niat --help | -h | help                          (tampilkan bantuan)")
@@ -2113,9 +2115,31 @@ if __name__ == "__main__":
         kode = proses_impor(sys.argv[1])
         jalankan_niat(kode, sys.argv[2:])
     else:
-        print("Pemakaian:")
-        print("  niat <file.nt>                                   (jalankan langsung)")
-        print("  niat --build <file.nt> [--keep-c] [-o out]       (default: engine AST v1.3)")
-        print("  niat --build <file.nt> --legacy [--keep-c]       (fallback: engine regex v1.2.4)")
-        print("  niat --version | -v | version                    (tampilkan versi)")
-        print("  niat --help | -h | help                          (tampilkan bantuan)")
+        print("Niat Language v1.3.3 — REPL Interaktif (ketik 'keluar' atau 'exit' untuk berhenti)")
+        buffer = []
+        while True:
+            try:
+                prompt = "...  " if buffer else "niat> "
+                baris = input(prompt)
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not buffer and baris.strip().lower() in ("keluar", "exit", "quit"):
+                break
+            if buffer and baris.strip() == "":
+                kode = "\n".join(buffer)
+                buffer.clear()
+                try:
+                    jalankan_niat(kode, [])
+                except Exception as e:
+                    print(f"[Niat Error] {e}")
+                continue
+            if baris.strip().endswith(":") or buffer:
+                buffer.append(baris)
+                continue
+            if not baris.strip():
+                continue
+            try:
+                jalankan_niat(baris, [])
+            except Exception as e:
+                print(f"[Niat Error] {e}")
