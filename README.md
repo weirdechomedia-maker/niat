@@ -12,7 +12,7 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ### v1.3.1
 - **Paritas format cetak `double` ala Python:** `niat_str_auto` (dan *codegen* AST di `codegen_c.py`) menggunakan format `%.15g` + akhiran `.0` untuk angka *finite* tanpa titik desimal/notasi ilmiah (mis. `0.5`, `1.0`, `3.5`, `10.0`, `27.5`, dan `125000012500000.0`).
-- **Status paritas terbaru:** `18/18 PASS` di `tests/test_parity.py` (`17/18` *strict string parity*; `for_each_in` masih mencetak `6.0` di C dibanding `6` di Python karena list numerik C saat ini masih disimpan sebagai `double*`).
+- **Status paritas terbaru:** `18/18 PASS` *strict string parity* di `tests/test_parity.py` (termasuk `for_each_in` dengan `PY='6' | C='6'`).
 - **Regresi tetap hijau:** `7/7 BUILD_OK` pada `examples/*.nt`.
 
 ### v1.3.0

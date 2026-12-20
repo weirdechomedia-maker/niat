@@ -139,12 +139,44 @@ console.log("PASS prime_parity     | " + bytes.length + "B | count_primes(50000)
     print(out)
 
 
+def test_arena_reset(tmp: str) -> None:
+    wasm = os.path.join(tmp, "arena.wasm")
+    build_wasm("tugas noop()\n    kembali 0\nselesai\n", wasm)
+    out = run_node(f"""
+const fs = require("fs");
+const bytes = fs.readFileSync({wasm!r});
+const mod = new WebAssembly.Module(bytes);
+if (WebAssembly.Module.imports(mod).length !== 0) throw new Error("Expected 0 imports");
+const {{ alloc_f64, arena_mark, arena_reset, memory }} = new WebAssembly.Instance(mod, {{}}).exports;
+const initB = memory.buffer.byteLength;
+const m0 = arena_mark();
+const firstPtr = alloc_f64(256);
+let loopPtr = 0, mismatch = 0;
+for (let i = 0; i < 5000; i++) {{
+  const m = arena_mark();
+  const a = alloc_f64(128);
+  alloc_f64(128);
+  if (i === 0) loopPtr = a;
+  else if (a !== loopPtr) mismatch++;
+  arena_reset(m);
+}}
+arena_reset(m0);
+const afterPtr = alloc_f64(64);
+if (memory.buffer.byteLength !== initB) throw new Error("Memory grew");
+if (firstPtr !== afterPtr) throw new Error(`Outer reset mismatch: ${{firstPtr}} != ${{afterPtr}}`);
+if (mismatch !== 0) throw new Error("Inner loop mismatch: " + mismatch);
+console.log(`PASS arena_reset      | ${{bytes.length}}B | mem=${{initB}}B | first=${{firstPtr}} | loop=${{loopPtr}} | mismatch=0`);
+""")
+    print(out)
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         test_allocator_stress(tmp)
         test_math_accuracy(tmp)
         test_prime_parity(tmp)
-    print("ALL WASM TESTS PASSED (3/3)")
+        test_arena_reset(tmp)
+    print("ALL WASM TESTS PASSED (4/4)")
 
 
 if __name__ == "__main__":
