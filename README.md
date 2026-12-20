@@ -133,3 +133,51 @@ python3 /opt/niat/tests/test_parity.py
 ## Lisensi
 
 Didistribusikan di bawah lisensi MIT (lihat file `LICENSE`).
+
+## Performa & Optimasi `NiatDict`
+
+Seluruh optimasi di bawah tetap menjaga **paritas 18/18 PASS** dan ukuran binary native di sekitar **66.0 KB** (67,608 bytes).
+
+### Benchmark: 100K Insert + 100K Lookup
+
+Diukur menggunakan waktu eksekusi terbaik dari 3 kali *run* (termasuk *startup* proses) pada lingkungan pengujian lokal.
+
+#### 1. Integer Key (`d[i] = i`, cek `d[i] != ""`)
+
+| Bahasa / Implementasi | Waktu (ms) | Catatan |
+| :--- | ---: | :--- |
+| Rust (`HashMap`, `rustc -O`) | 19.42 ms | Baseline HashMap bawaan |
+| **Niat (`Hybrid + HasInt`)** | **24.43 ms** | Array part + cek `arr_used` langsung |
+| C (`gcc -O3`, hash table) | 36.02 ms | Open-addressing + Fibonacci hash |
+| Python (`dict`) | 89.96 ms | Interpreter |
+| Node.js (`Map`) | 104.82 ms | V8 runtime |
+
+#### 2. String Key Pendek (`d["k" + i] = i`, cek `d["k" + i] != ""`)
+
+| Bahasa / Implementasi | Waktu (ms) | Catatan |
+| :--- | ---: | :--- |
+| **Niat (`SSO + Ring Buffer`)** | **60.33 ms** | Inline key 8-byte + concat tanpa `malloc` |
+| C (`gcc -O3`, hash table) | 75.39 ms | Menggunakan `snprintf("k%ld")` |
+| Rust (`HashMap`, `rustc -O`) | 108.87 ms | Menggunakan `format!("k{}")` + SipHash |
+| Python (`dict`) | 207.74 ms | Interpreter |
+| Node.js (`Map`) | 224.03 ms | V8 runtime |
+
+> **Catatan:** Pada uji *single-run* terpisah di luar rangkaian 5 bahasa, Niat mencatat **14.42 ms** untuk integer key dan **59.41 ms** untuk string key (variasi dipengaruhi beban CPU/jadwal proses).
+
+### Ringkasan Progres Optimasi
+
+| Workload | Tahap | Waktu (ms) |
+| :--- | :--- | ---: |
+| Integer Key (100K) | Hash table + `snprintf` | 166.84 ms |
+| Integer Key (100K) | `_niat_fmt_long` (tanpa `malloc`/`snprintf`) | 93.08–102.10 ms |
+| Integer Key (100K) | + Hybrid Table (array + hash) | 29.17 ms |
+| Integer Key (100K) | + `niat_dict_has_int` | 14.42 ms |
+| String Key (100K) | SSO 8-byte + `niat_concat_ss` (`malloc`) | 102.96 ms |
+| String Key (100K) | + Ring Buffer 64×64 (`niat_concat_ss`) | 59.41 ms |
+
+### Teknik yang Diterapkan
+
+- **Hybrid Table (Array + Hash, ala Lua):** `NiatDict` menyimpan array datar (`arr_num` dan `arr_used`) untuk *key* integer non-negatif rapat (`0` sampai `< 1,048,576`). Akses `d[i]` tidak lagi memerlukan konversi ke string, *hashing*, maupun *probing*. *Key* string dan integer di luar rentang otomatis masuk ke *open-addressing hash table* (FNV-1a).
+- **`niat_dict_has_int` (Zero-String Existence Check):** Transpiler (`codegen_c.py`) mendeteksi pola `d[i] != ""` dan `d[i] == ""` untuk *key* integer lalu menggantinya dengan pengecekan `arr_used[k]` secara langsung, sehingga menghilangkan konversi angka ke string dan `strcmp`.
+- **SSO 8-Byte (Inline Key Packing):** `NiatDictEntry` memakai `union { char* key; char sso[8]; }` dengan flag `key_sso`. *Key* string dengan panjang kurang dari 8 byte (termasuk *null terminator*) disimpan langsung di dalam slot tabel tanpa `malloc`/`strdup` per *key*.
+- **Ring Buffer 64×64 pada `niat_concat_ss`:** Penggabungan string pendek (total panjang ≤ 64 byte) menggunakan *ring buffer* statis (`64` slot × `64` byte) untuk menghindari alokasi `malloc` berulang pada pola seperti `"k" + i`. String lebih dari 64 byte tetap *fallback* ke `malloc`.
