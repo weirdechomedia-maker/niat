@@ -7,6 +7,7 @@ NUMERIC_TYPES = {"long", "double"}
 LIST_TYPES = {"list_empty", "list_long", "list_double", "list_str"}
 
 STR_BUILTINS = {
+    "http_path",
     "rapikan", "trim", "besar", "upper", "kecil", "lower",
     "ganti", "replace", "baca", "read", "tanya", "input", "argumen",
 }
@@ -233,7 +234,7 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
     if isinstance(expr, A.Call):
         if expr.name in STR_BUILTINS:
             return "str"
-        if expr.name in LEN_BUILTINS:
+        if expr.name in LEN_BUILTINS or expr.name in ("http_listen", "http_dengar", "http_accept", "http_terima", "http_html", "http_json"):
             return "long"
         sig = funcs.get(expr.name)
         if sig and sig.has_return:

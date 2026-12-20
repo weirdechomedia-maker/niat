@@ -159,6 +159,7 @@ class CCodeGen:
 
     def generate(self) -> str:
         runtime = load_c_runtime()
+        runtime = runtime + '\n#include <sys/socket.h>\n#include <netinet/in.h>\n#include <unistd.h>\n\nstatic long niat_http_listen(long port) {\n    int srv = socket(AF_INET, SOCK_STREAM, 0);\n    if (srv < 0) return -1;\n    int opt = 1;\n    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));\n    struct sockaddr_in addr;\n    memset(&addr, 0, sizeof(addr));\n    addr.sin_family = AF_INET;\n    addr.sin_addr.s_addr = htonl(INADDR_ANY);\n    addr.sin_port = htons((uint16_t)port);\n    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) { close(srv); return -1; }\n    if (listen(srv, 16) < 0) { close(srv); return -1; }\n    return (long)srv;\n}\n\nstatic long niat_http_accept(long srv) {\n    int cli = accept((int)srv, NULL, NULL);\n    return (long)cli;\n}\n\nstatic const char *niat_http_path(long cli) {\n    static char buf[4096];\n    static char path[1024];\n    ssize_t n = recv((int)cli, buf, sizeof(buf) - 1, 0);\n    if (n <= 0) return "/";\n    buf[n] = \'\\0\';\n    char *sp1 = strchr(buf, \' \');\n    if (!sp1) return "/";\n    sp1++;\n    char *sp2 = strchr(sp1, \' \');\n    if (!sp2) return "/";\n    size_t len = (size_t)(sp2 - sp1);\n    if (len >= sizeof(path)) len = sizeof(path) - 1;\n    memcpy(path, sp1, len);\n    path[len] = \'\\0\';\n    char *q = strchr(path, \'?\');\n    if (q) *q = \'\\0\';\n    return path;\n}\n\nstatic long niat_http_send(long cli, const char *ctype, const char *body) {\n    char hdr[512];\n    size_t blen = strlen(body);\n    int hlen = snprintf(\n        hdr, sizeof(hdr),\n        "HTTP/1.1 200 OK\\r\\n"\n        "Content-Type: %s; charset=utf-8\\r\\n"\n        "Content-Length: %zu\\r\\n"\n        "Connection: close\\r\\n\\r\\n",\n        ctype, blen\n    );\n    if (hlen > 0) send((int)cli, hdr, (size_t)hlen, 0);\n    if (blen > 0) send((int)cli, body, blen, 0);\n    close((int)cli);\n    return 0;\n}\n'
         func_chunks: List[str] = []
         main_stmts: List[object] = []
         func_protos: List[str] = []
@@ -366,6 +367,20 @@ class CCodeGen:
         if isinstance(expr, A.Call):
             nm = expr.name
             a = expr.args
+            if nm in ("http_listen", "http_dengar"):
+                return f"niat_http_listen((long)({self._emit_expr(a[0], scope, promoted, rename)}))"
+            if nm in ("http_accept", "http_terima"):
+                return f"niat_http_accept((long)({self._emit_expr(a[0], scope, promoted, rename)}))"
+            if nm == "http_path":
+                return f"niat_http_path((long)({self._emit_expr(a[0], scope, promoted, rename)}))"
+            if nm == "http_html":
+                c0 = self._emit_expr(a[0], scope, promoted, rename)
+                b1 = self._emit_to_str(a[1], scope, promoted, rename)
+                return f"niat_http_send((long)({c0}), \"text/html\", {b1})"
+            if nm == "http_json":
+                c0 = self._emit_expr(a[0], scope, promoted, rename)
+                b1 = self._emit_to_str(a[1], scope, promoted, rename)
+                return f"niat_http_send((long)({c0}), \"application/json\", {b1})"
             if nm == "argumen":
                 return f"niat_arg((long)({self._emit_expr(a[0], scope, promoted, rename)}))"
             if nm in ("rapikan", "trim"):

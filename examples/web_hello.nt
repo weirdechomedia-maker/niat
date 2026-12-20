@@ -1,0 +1,14 @@
+srv = http_listen(8080)
+tampil "Niat HTTP server jalan di http://localhost:8080"
+
+i = 1
+selama i > 0
+    cli = http_accept(srv)
+    p = http_path(cli)
+    jika p == "/api"
+        http_json(cli, "{\"ok\":true,\"engine\":\"Niat\",\"port\":8080}")
+    selesai
+    jika p != "/api"
+        http_html(cli, "<h1>Halo dari Niat!</h1><p>Path: " + p + "</p><p><a href='/api'>Cek /api</a></p>")
+    selesai
+selesai
