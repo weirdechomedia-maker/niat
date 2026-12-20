@@ -203,3 +203,17 @@ Sejak pembaruan `v1.3.1`, Niat mendukung kompilasi ke **WebAssembly freestanding
 | **Stress Test Alokator** (`5.000×` `alloc_f64`/`free_f64` + *coalescing*) | **1.190 B (1,2 KB)** | Memori stabil **131.072 B**, `Reuse mismatch: 0`, *coalescing* `true` (`66592`) |
 | **Akurasi Math Builtins** (vs `Math.*` JS) | **3.171 B (3,1 KB)** | `sin`/`cos`: `1.11e-16`, `atan2`: `4.44e-16`, `hypot`: `1.78e-15`, `sqrt`/`fabs`: `0.00e+0` |
 | **Benchmark Prima** (`N = 200.000`, median 5×) | **1.342 B (1,3 KB)** | `17.984` (cocok), **27,46 ms** vs JS V8 **30,94 ms** (**1,13× lebih cepat**) |
+
+---
+
+## Benchmark Reproduksibel (`tests/bench_all.py`)
+
+Jalankan `python3 /opt/niat/tests/bench_all.py` untuk mereproduksi perbandingan **Niat vs C vs Rust vs Node.js V8** (*prime counting*, `N = 200,000`, median 5× run):
+
+| Target | Median (ms) | Size (KB) | Status |
+| :--- | ---: | ---: | :---: |
+| **Niat Wasm (0-import)** | **27.43** | **1.54** | OK |
+| Node.js V8 (JIT) | 30.79 | runtime | OK |
+| C (`gcc -O3 -s`) | 31.55 | 66.0 | OK |
+| **Niat Native (`gcc -O3`)** | **32.37** | **66.0** | OK |
+| Rust (`rustc -O`) | 33.24 | 325.0 | OK |
