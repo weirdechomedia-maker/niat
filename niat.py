@@ -951,6 +951,7 @@ static inline void niat_long_list_push(long** arr, long* len, long* cap, long va
     if (*len >= *cap) {
         *cap = (*cap == 0) ? 8 : (*cap * 2);
         *arr = (long*)realloc(*arr, (size_t)(*cap) * sizeof(long));
+        if (!*arr) exit(1);
     }
     (*arr)[(*len)++] = val;
 }
@@ -968,10 +969,8 @@ static void niat_simpan(const char* path, const char* content) {
 }
 
 static inline char* niat_concat_ss(const char* a, const char* b) {
-    static char _cb[64][64];
-    static int _ci = 0;
     size_t la = strlen(a), lb = strlen(b), tot = la + lb + 1;
-    char* res = (tot <= 64) ? _cb[(_ci++) & 63] : (char*)malloc(tot);
+    char* res = (char*)malloc(tot);
     if (!res) exit(1);
     memcpy(res, a, la);
     memcpy(res + la, b, lb + 1);
@@ -979,9 +978,9 @@ static inline char* niat_concat_ss(const char* a, const char* b) {
 }
 
 static inline char* niat_str_long(long v) {
-    static char _lb[32][32];
-    static int _li = 0;
-    return _niat_fmt_long(_lb[(_li++) & 31], v, 0);
+    char* buf = (char*)malloc(32);
+    if (!buf) exit(1);
+    return _niat_fmt_long(buf, v, 0);
 }
 
 static char* niat_str_double(double v) {
