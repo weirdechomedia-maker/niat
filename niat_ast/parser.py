@@ -2,9 +2,9 @@ from typing import List, Tuple
 from .lexer import Token, tokenize
 from .ast_nodes import (
     Program, Assign, IndexAssign, FuncDef, Return, Print, Save, Append, Exec,
-    Import, If, While, Repeat, ForEach, TryCatch, Break, Continue, ExprStmt,
+    Import, If, While, Repeat, ForEach, TryCatch, Break, Continue, Lunas, ExprStmt,
     IntLit, FloatLit, StringLit, BoolLit, Var, ListLit, DictLit,
-    UnaryOp, BinOp, Call, Index, Member, SumList,
+    UnaryOp, BinOp, Call, Index, Member, SumList, Borrow, Move,
 )
 
 ASSIGN_OPS = {
@@ -134,6 +134,13 @@ class Parser:
                 self.advance()
                 self.expect_eol()
                 return Continue(line=tok.line, col=tok.col)
+            if w == "lunas":
+                self.advance()
+                if self.cur.kind != "IDENT":
+                    raise ParseError("Diharapkan nama variabel pinjaman setelah 'lunas'", tok.line, tok.col)
+                t_tok = self.advance()
+                self.expect_eol()
+                return Lunas(target=t_tok.value, line=tok.line, col=tok.col)
 
         expr = self.parse_expr()
         if self.cur.kind in ASSIGN_OPS:
@@ -501,6 +508,23 @@ class Parser:
                 self.advance()
                 target = self.parse_postfix()
                 return SumList(target=target, line=tok.line, col=tok.col)
+            if tok.value == "hutang":
+                if self.peek(1).kind == "IDENT" and self.peek(1).value == "ubah":
+                    if self.peek(2).kind != "IDENT":
+                        raise ParseError("Diharapkan nama variabel setelah 'hutang ubah'", tok.line, tok.col)
+                    self.advance()
+                    self.advance()
+                    t_tok = self.advance()
+                    return Borrow(target=t_tok.value, mutable=True, line=tok.line, col=tok.col)
+                if self.peek(1).kind == "IDENT" and self.peek(1).value not in NON_ARG_WORDS:
+                    self.advance()
+                    t_tok = self.advance()
+                    return Borrow(target=t_tok.value, mutable=False, line=tok.line, col=tok.col)
+            if tok.value == "oper":
+                if self.peek(1).kind == "IDENT" and self.peek(1).value not in NON_ARG_WORDS:
+                    self.advance()
+                    t_tok = self.advance()
+                    return Move(target=t_tok.value, line=tok.line, col=tok.col)
             if tok.value in ("tanya", "input", "baca", "read") and self.peek(1).kind != "LPAREN":
                 nxt = self.peek(1)
                 if nxt.kind in ("STRING", "IDENT", "INT", "FLOAT") and not (nxt.kind == "IDENT" and nxt.value in NON_ARG_WORDS):

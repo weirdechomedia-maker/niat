@@ -1,0 +1,193 @@
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NIAT_PY = os.path.join(ROOT, "niat.py")
+
+def run(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+
+def expect_compile_err(code: str, err_code: str, label: str):
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "err.nt")
+        out = os.path.join(td, "err")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        res = run([sys.executable, NIAT_PY, "--build", nt, "-o", out])
+        assert res.returncode != 0, f"{label}: seharusnya gagal dengan {err_code}"
+        assert err_code in res.stderr and "help:" in res.stderr, (
+            f"{label}: harusnya {err_code} + help:\n{res.stderr}"
+        )
+    print(f"PASS {label} | {err_code}")
+
+def test_use_after_move_e0005():
+    expect_compile_err("""
+a = [1, 2, 3]
+b = oper a
+tampil a[0]
+""", "E0005", "use_after_move_e0005")
+
+def test_move_in_loop_e0005():
+    expect_compile_err("""
+tugas pakai(v)
+    kembali v
+selesai
+a = 10
+ulangi 2 kali
+    x = pakai(oper a)
+selesai
+""", "E0005", "move_in_loop_e0005")
+
+def test_move_then_reassign_ok():
+    code = """
+a = [10, 20]
+b = oper a
+a = [30, 40]
+tampil b[0]
+tampil a[1]
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "move_ok.nt")
+        out = os.path.join(td, "move_ok")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        py_r = run([sys.executable, NIAT_PY, nt])
+        assert py_r.returncode == 0, f"PY gagal:\n{py_r.stderr}"
+        res = run([sys.executable, NIAT_PY, "--build", nt, "-o", out])
+        assert res.returncode == 0, f"C build gagal:\n{res.stdout}\n{res.stderr}"
+        c_r = run([out])
+        assert c_r.returncode == 0 and c_r.stdout.strip() == py_r.stdout.strip() == "10\n40", (
+            f"Mismatch PY={py_r.stdout!r} C={c_r.stdout!r}"
+        )
+    print("PASS move_then_reassign_ok")
+
+def test_borrow_read_mutation_blocked_e0006():
+    expect_compile_err("""
+a = 5
+r = hutang a
+r += 1
+""", "E0006", "borrow_read_write_self_e0006")
+    expect_compile_err("""
+a = 5
+r = hutang a
+a = 9
+""", "E0006", "borrow_read_write_owner_e0006")
+    expect_compile_err("""
+a = 5
+r = hutang a
+w = hutang ubah a
+""", "E0006", "borrow_read_plus_mut_e0006")
+
+def test_borrow_mut_exclusive_e0006():
+    expect_compile_err("""
+a = 10
+w = hutang ubah a
+tampil a
+""", "E0006", "borrow_mut_read_owner_e0006")
+    expect_compile_err("""
+a = 10
+w = hutang ubah a
+r = hutang a
+""", "E0006", "borrow_mut_plus_read_e0006")
+
+def test_lunas_errors_e0007():
+    expect_compile_err("""
+a = 10
+r = hutang a
+lunas r
+tampil r
+""", "E0007", "use_after_lunas_e0007")
+    expect_compile_err("""
+a = 10
+lunas a
+""", "E0007", "lunas_non_borrow_e0007")
+    expect_compile_err("""
+tugas bocor()
+    x = 7
+    r = hutang x
+    kembali r
+selesai
+""", "E0007", "return_borrow_e0007")
+
+def test_hutang_parity_py_c_wasm():
+    code = """
+nilai = 10
+r1 = hutang nilai
+r2 = hutang nilai
+tampil r1 + r2
+lunas r1
+lunas r2
+
+w = hutang ubah nilai
+w += 5
+lunas w
+tampil nilai
+
+data = [10, 20, 30]
+wd = hutang ubah data
+wd[1] = 99
+tambah 40 ke wd
+tampil panjang(wd)
+lunas wd
+tampil data[1]
+tampil data[3]
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "hutang_ok.nt")
+        out = os.path.join(td, "hutang_ok")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        py_r = run([sys.executable, NIAT_PY, nt])
+        assert py_r.returncode == 0, f"PY gagal:\n{py_r.stdout}\n{py_r.stderr}"
+        b_r = run([sys.executable, NIAT_PY, "--build", nt, "-o", out])
+        assert b_r.returncode == 0, f"C build gagal:\n{b_r.stdout}\n{b_r.stderr}"
+        c_r = run([out])
+        expected = "20\n15\n4\n99\n40"
+        assert py_r.stdout.strip() == expected, f"PY beda: {py_r.stdout!r}"
+        assert c_r.stdout.strip() == expected, f"C beda: {c_r.stdout!r}"
+
+    wasm_code = """
+tugas hitung_hutang(x)
+    s = x
+    w = hutang ubah s
+    w += 5.0
+    lunas w
+    arr = [1.0, 2.0, 3.0]
+    wa = hutang ubah arr
+    wa[0] = s
+    lunas wa
+    out = oper arr
+    kembali out[0] + out[2]
+selesai
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "h.nt")
+        wasm = os.path.join(td, "h.wasm")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(wasm_code)
+        res = run([sys.executable, NIAT_PY, "--wasm", nt, "-o", wasm])
+        assert res.returncode == 0, f"WASM build gagal:\n{res.stdout}\n{res.stderr}"
+        js = f"""
+const fs = require('fs');
+(async () => {{
+  const {{ instance }} = await WebAssembly.instantiate(fs.readFileSync({wasm!r}));
+  const v = instance.exports.hitung_hutang(10.0);
+  if (Math.abs(v - 18.0) > 1e-9) process.exit(2);
+  console.log("WASM_HUTANG_OK", v);
+}})().catch(e => {{ console.error(e); process.exit(1); }});
+"""
+        r = run(["node", "-e", js])
+        assert r.returncode == 0 and "WASM_HUTANG_OK 18" in r.stdout, f"Node gagal:\n{r.stdout}\n{r.stderr}"
+    print("PASS hutang_parity_py_c_wasm")
+
+if __name__ == "__main__":
+    test_use_after_move_e0005()
+    test_move_in_loop_e0005()
+    test_move_then_reassign_ok()
+    test_borrow_read_mutation_blocked_e0006()
+    test_borrow_mut_exclusive_e0006()
+    test_lunas_errors_e0007()
+    test_hutang_parity_py_c_wasm()
+    print("ALL HUTANG TESTS PASSED (7/7)")

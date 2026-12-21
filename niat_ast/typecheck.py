@@ -60,6 +60,8 @@ class TypeInfo:
     global_summed_lists: Set[str] = field(default_factory=set)
     funcs: Dict[str, FuncSig] = field(default_factory=dict)
     foreach_elem_types: Dict[int, str] = field(default_factory=dict)
+    global_pure_borrows: Set[str] = field(default_factory=set)
+    func_pure_borrows: Dict[str, Set[str]] = field(default_factory=dict)
 
 
 def _subtree_has_float(stmts: List[object]) -> bool:
@@ -191,6 +193,8 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
         if expr.name == "jumlah_arg":
             return "long"
         return scope.get(expr.name, "unknown")
+    if isinstance(expr, (A.Borrow, A.Move)):
+        return scope.get(expr.target, "unknown")
     if isinstance(expr, A.SumList):
         return "double"
     if isinstance(expr, A.ListLit):
@@ -352,6 +356,15 @@ def _check_definite_init(main_stmts: List[object], func_nodes: List[A.FuncDef]):
     def check_expr(expr, inited: Set[str]):
         if expr is None:
             return
+        if isinstance(expr, (A.Borrow, A.Move)):
+            if expr.target not in inited and expr.target not in BUILTIN_VARS:
+                raise SemanticError(
+                    f"Variabel '{expr.target}' dipakai sebelum diinisialisasi.",
+                    getattr(expr, "line", 1) or 1,
+                    getattr(expr, "col", 1) or 1,
+                    code="E0004",
+                )
+            return
         if isinstance(expr, A.Var):
             if expr.name not in inited and expr.name not in BUILTIN_VARS:
                 raise SemanticError(
@@ -474,6 +487,327 @@ def _check_definite_init(main_stmts: List[object], func_nodes: List[A.FuncDef]):
         check_stmts(fn.body, set(fn.params))
 
 
+def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tuple[Set[str], Dict[str, Set[str]]]:
+    def active_readers(borrows: Dict[str, Tuple[str, bool]], target: str) -> List[str]:
+        return [b for b, (t, mut) in borrows.items() if t == target and not mut]
+
+    def active_writer(borrows: Dict[str, Tuple[str, bool]], target: str) -> Optional[str]:
+        for b, (t, mut) in borrows.items():
+            if t == target and mut:
+                return b
+        return None
+
+    def check_read_name(name: str, line: int, col: int, moved: Set[str], borrows: Dict[str, Tuple[str, bool]], released: Set[str]):
+        if name in released:
+            raise SemanticError(
+                f"Pinjaman '{name}' dipakai setelah sudah lunas.",
+                line, col, code="E0007",
+            )
+        if name in moved:
+            raise SemanticError(
+                f"Variabel '{name}' dipakai setelah kepemilikannya dipindahkan ('oper').",
+                line, col, code="E0005",
+            )
+        w = active_writer(borrows, name)
+        if w is not None:
+            raise SemanticError(
+                f"Variabel '{name}' tidak bisa diakses karena sedang dihutang ubah oleh '{w}'.",
+                line, col, code="E0006",
+            )
+
+    def check_write_name(name: str, line: int, col: int, moved: Set[str], borrows: Dict[str, Tuple[str, bool]], released: Set[str], is_direct_assign: bool = False):
+        if name in released and not is_direct_assign:
+            raise SemanticError(
+                f"Pinjaman '{name}' dipakai setelah sudah lunas.",
+                line, col, code="E0007",
+            )
+        if name in borrows:
+            tgt, is_mut = borrows[name]
+            if not is_mut:
+                raise SemanticError(
+                    f"Tidak bisa mengubah data melalui pinjaman baca '{name}' (dari '{tgt}').",
+                    line, col, code="E0006",
+                )
+            return
+        if name in moved and not is_direct_assign:
+            raise SemanticError(
+                f"Variabel '{name}' dipakai setelah kepemilikannya dipindahkan ('oper').",
+                line, col, code="E0005",
+            )
+        w = active_writer(borrows, name)
+        if w is not None:
+            raise SemanticError(
+                f"Tidak bisa mengubah '{name}' saat sedang dihutang ubah oleh '{w}'.",
+                line, col, code="E0006",
+            )
+        rs = active_readers(borrows, name)
+        if rs:
+            raise SemanticError(
+                f"Tidak bisa mengubah '{name}' saat sedang dihutang baca oleh '{rs[0]}'.",
+                line, col, code="E0006",
+            )
+
+    def check_expr(expr, moved: Set[str], borrows: Dict[str, Tuple[str, bool]], released: Set[str], pending_moves: List[Tuple[str, int, int]]):
+        if expr is None:
+            return
+        ln = getattr(expr, "line", 1) or 1
+        cl = getattr(expr, "col", 1) or 1
+        if isinstance(expr, A.Var):
+            check_read_name(expr.name, ln, cl, moved, borrows, released)
+        elif isinstance(expr, A.Borrow):
+            t = expr.target
+            if t in released:
+                raise SemanticError(f"Pinjaman '{t}' sudah lunas dan tidak bisa dihutang ulang.", ln, cl, code="E0007")
+            if t in moved:
+                raise SemanticError(f"Variabel '{t}' sudah dipindahkan ('oper') dan tidak bisa dihutang.", ln, cl, code="E0005")
+            if t in borrows:
+                raise SemanticError(f"Tidak bisa menghutang dari variabel pinjaman '{t}' secara langsung.", ln, cl, code="E0006")
+            w = active_writer(borrows, t)
+            if w is not None:
+                raise SemanticError(
+                    f"Tidak bisa membuka pinjaman baru untuk '{t}' karena sedang dihutang ubah oleh '{w}'.",
+                    ln, cl, code="E0006",
+                )
+            if expr.mutable:
+                rs = active_readers(borrows, t)
+                if rs:
+                    raise SemanticError(
+                        f"Tidak bisa membuka 'hutang ubah' untuk '{t}' karena sedang dihutang baca oleh '{rs[0]}'.",
+                        ln, cl, code="E0006",
+                    )
+        elif isinstance(expr, A.Move):
+            t = expr.target
+            if t in released:
+                raise SemanticError(f"Pinjaman '{t}' sudah lunas dan tidak bisa dipindahkan.", ln, cl, code="E0007")
+            if t in moved:
+                raise SemanticError(f"Variabel '{t}' sudah dipindahkan ('oper') sebelumnya.", ln, cl, code="E0005")
+            if t in borrows:
+                raise SemanticError(f"Tidak bisa memindahkan ('oper') variabel pinjaman '{t}'.", ln, cl, code="E0006")
+            w = active_writer(borrows, t)
+            if w is not None:
+                raise SemanticError(f"Tidak bisa memindahkan '{t}' saat sedang dihutang ubah oleh '{w}'.", ln, cl, code="E0006")
+            rs = active_readers(borrows, t)
+            if rs:
+                raise SemanticError(f"Tidak bisa memindahkan '{t}' saat sedang dihutang baca oleh '{rs[0]}'.", ln, cl, code="E0006")
+            pending_moves.append((t, ln, cl))
+        elif isinstance(expr, A.BinOp):
+            check_expr(expr.left, moved, borrows, released, pending_moves)
+            check_expr(expr.right, moved, borrows, released, pending_moves)
+        elif isinstance(expr, A.UnaryOp):
+            check_expr(expr.operand, moved, borrows, released, pending_moves)
+        elif isinstance(expr, A.Index):
+            check_expr(expr.target, moved, borrows, released, pending_moves)
+            check_expr(expr.index, moved, borrows, released, pending_moves)
+        elif isinstance(expr, A.Member):
+            check_expr(expr.target, moved, borrows, released, pending_moves)
+        elif isinstance(expr, A.SumList):
+            check_expr(expr.target, moved, borrows, released, pending_moves)
+        elif isinstance(expr, A.Call):
+            for arg in expr.args:
+                check_expr(arg, moved, borrows, released, pending_moves)
+        elif isinstance(expr, A.ListLit):
+            for it in expr.items:
+                check_expr(it, moved, borrows, released, pending_moves)
+        elif isinstance(expr, A.DictLit):
+            for k, v in expr.pairs:
+                check_expr(k, moved, borrows, released, pending_moves)
+                check_expr(v, moved, borrows, released, pending_moves)
+
+    def apply_moves(moved: Set[str], pending_moves: List[Tuple[str, int, int]]):
+        for t, ln, cl in pending_moves:
+            if t in moved:
+                raise SemanticError(f"Variabel '{t}' dipindahkan ('oper') lebih dari sekali dalam satu ekspresi.", ln, cl, code="E0005")
+            moved.add(t)
+
+    def check_block(stmts: List[object], moved_in: Set[str], borrows_in: Dict[str, Tuple[str, bool]], released_in: Set[str], borrow_vars_seen: Set[str], non_borrow_assigned: Set[str]) -> Tuple[Set[str], Set[str], bool]:
+        moved = set(moved_in)
+        borrows = dict(borrows_in)
+        released = set(released_in)
+        outer_borrow_keys = set(borrows_in.keys())
+
+        for node in stmts:
+            ln = getattr(node, "line", 1) or 1
+            cl = getattr(node, "col", 1) or 1
+            if isinstance(node, A.Lunas):
+                if node.target not in borrows:
+                    if node.target in released:
+                        raise SemanticError(f"Pinjaman '{node.target}' sudah lunas sebelumnya.", ln, cl, code="E0007")
+                    raise SemanticError(f"Variabel '{node.target}' bukan pinjaman aktif sehingga tidak bisa di-'lunas'.", ln, cl, code="E0007")
+                borrows.pop(node.target, None)
+                released.add(node.target)
+            elif isinstance(node, A.Assign):
+                pm: List[Tuple[str, int, int]] = []
+                if isinstance(node.value, A.Borrow) and node.op == "=":
+                    if node.name in borrows:
+                        raise SemanticError(
+                            f"Lunasi pinjaman '{node.name}' dengan 'lunas {node.name}' sebelum memakai ulang namanya.",
+                            ln, cl, code="E0006",
+                        )
+                    check_expr(node.value, moved, borrows, released, pm)
+                    w = active_writer(borrows, node.name)
+                    rs = active_readers(borrows, node.name)
+                    if w is not None or rs:
+                        raise SemanticError(f"Tidak bisa menimpa '{node.name}' saat sedang dihutang.", ln, cl, code="E0006")
+                    borrows[node.name] = (node.value.target, node.value.mutable)
+                    released.discard(node.name)
+                    moved.discard(node.name)
+                    borrow_vars_seen.add(node.name)
+                else:
+                    if node.op != "=":
+                        check_write_name(node.name, ln, cl, moved, borrows, released, is_direct_assign=False)
+                        check_expr(node.value, moved, borrows, released, pm)
+                        apply_moves(moved, pm)
+                        if node.name not in borrows:
+                            non_borrow_assigned.add(node.name)
+                    else:
+                        check_expr(node.value, moved, borrows, released, pm)
+                        apply_moves(moved, pm)
+                        if node.name in borrows:
+                            tgt, is_mut = borrows[node.name]
+                            if not is_mut:
+                                raise SemanticError(
+                                    f"Tidak bisa mengubah data melalui pinjaman baca '{node.name}' (dari '{tgt}').",
+                                    ln, cl, code="E0006",
+                                )
+                        else:
+                            check_write_name(node.name, ln, cl, moved, borrows, released, is_direct_assign=True)
+                            moved.discard(node.name)
+                            released.discard(node.name)
+                            non_borrow_assigned.add(node.name)
+            elif isinstance(node, A.IndexAssign):
+                pm = []
+                if isinstance(node.target, A.Var):
+                    check_write_name(node.target.name, ln, cl, moved, borrows, released)
+                else:
+                    check_expr(node.target, moved, borrows, released, pm)
+                check_expr(node.index, moved, borrows, released, pm)
+                check_expr(node.value, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+            elif isinstance(node, A.Append):
+                pm = []
+                if isinstance(node.target, A.Var):
+                    check_write_name(node.target.name, ln, cl, moved, borrows, released)
+                else:
+                    check_expr(node.target, moved, borrows, released, pm)
+                check_expr(node.value, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+            elif isinstance(node, A.Print):
+                pm = []
+                for a in node.args:
+                    check_expr(a, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+            elif isinstance(node, A.Save):
+                pm = []
+                check_expr(node.path, moved, borrows, released, pm)
+                check_expr(node.value, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+            elif isinstance(node, A.Exec):
+                pm = []
+                check_expr(node.cmd, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+            elif isinstance(node, A.ExprStmt):
+                pm = []
+                check_expr(node.expr, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+            elif isinstance(node, A.Return):
+                if isinstance(node.value, A.Borrow):
+                    raise SemanticError("Tidak bisa mengembalikan pinjaman ('hutang') dari fungsi.", ln, cl, code="E0007")
+                if isinstance(node.value, A.Var) and node.value.name in borrows:
+                    raise SemanticError(f"Tidak bisa mengembalikan pinjaman '{node.value.name}' dari fungsi.", ln, cl, code="E0007")
+                pm = []
+                check_expr(node.value, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+                return moved, released, True
+            elif isinstance(node, (A.Break, A.Continue)):
+                return moved, released, True
+            elif isinstance(node, A.If):
+                pm = []
+                check_expr(node.cond, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+                m_outs: List[Set[str]] = []
+                r_outs: List[Set[str]] = []
+                bm, br, bt = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                if not bt:
+                    m_outs.append(bm); r_outs.append(br)
+                for ec, eb in node.elifs:
+                    epm: List[Tuple[str, int, int]] = []
+                    check_expr(ec, moved, borrows, released, epm)
+                    apply_moves(moved, epm)
+                    em, er, et = check_block(eb, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                    if not et:
+                        m_outs.append(em); r_outs.append(er)
+                if node.else_body:
+                    em, er, et = check_block(node.else_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                    if not et:
+                        m_outs.append(em); r_outs.append(er)
+                else:
+                    m_outs.append(set(moved)); r_outs.append(set(released))
+                if not m_outs:
+                    return moved, released, True
+                moved = set().union(*m_outs)
+                released = set().union(*r_outs)
+            elif isinstance(node, A.While):
+                pm = []
+                check_expr(node.cond, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+                bm, br, _ = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                if bm - moved:
+                    pm2: List[Tuple[str, int, int]] = []
+                    check_expr(node.cond, bm, borrows, br, pm2)
+                    check_block(node.body, bm, borrows, br, borrow_vars_seen, non_borrow_assigned)
+                moved |= bm
+                released |= br
+            elif isinstance(node, A.Repeat):
+                pm = []
+                check_expr(node.count, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+                bm, br, _ = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                if bm - moved:
+                    check_block(node.body, bm, borrows, br, borrow_vars_seen, non_borrow_assigned)
+                moved |= bm
+                released |= br
+            elif isinstance(node, A.ForEach):
+                pm = []
+                check_expr(node.iterable, moved, borrows, released, pm)
+                apply_moves(moved, pm)
+                bm, br, _ = check_block(node.body, moved - {node.var}, borrows, released - {node.var}, borrow_vars_seen, non_borrow_assigned)
+                if (bm - {node.var}) - moved:
+                    check_block(node.body, (bm - {node.var}), borrows, br - {node.var}, borrow_vars_seen, non_borrow_assigned)
+                moved |= (bm - {node.var})
+                released |= (br - {node.var})
+            elif isinstance(node, A.TryCatch):
+                tm, tr, tt = check_block(node.try_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                cm, cr, ct = check_block(node.catch_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                outs_m, outs_r = [], []
+                if not tt:
+                    outs_m.append(tm); outs_r.append(tr)
+                if not ct:
+                    outs_m.append(cm); outs_r.append(cr)
+                if not outs_m:
+                    return moved, released, True
+                moved = set().union(*outs_m)
+                released = set().union(*outs_r)
+
+        for k in list(borrows.keys()):
+            if k not in outer_borrow_keys:
+                borrows.pop(k, None)
+        return moved, released, False
+
+    g_bseen: Set[str] = set()
+    g_nb: Set[str] = set()
+    check_block(main_stmts, set(), {}, set(), g_bseen, g_nb)
+    global_pure = g_bseen - g_nb
+
+    func_pure: Dict[str, Set[str]] = {}
+    for fn in func_nodes:
+        f_bseen: Set[str] = set()
+        f_nb: Set[str] = set()
+        check_block(fn.body, set(), {}, set(), f_bseen, f_nb)
+        func_pure[fn.name] = f_bseen - f_nb
+
+    return global_pure, func_pure
+
+
 def analyze(program: A.Program) -> TypeInfo:
     info = TypeInfo()
     func_nodes: List[A.FuncDef] = []
@@ -562,6 +896,8 @@ def analyze(program: A.Program) -> TypeInfo:
                     changed = True
         return changed
 
+    alias_maps: Dict[str, Dict[str, str]] = {}
+
     def scan_stmts(
         stmts: List[object],
         scope: Dict[str, str],
@@ -571,12 +907,19 @@ def analyze(program: A.Program) -> TypeInfo:
         owner: Optional[FuncSig],
         params_set: Set[str],
     ) -> bool:
+        alias_map = alias_maps.setdefault(owner.name if owner else "__main__", {})
         changed = False
         for node in stmts:
+            if isinstance(node, A.Lunas):
+                alias_map.pop(node.target, None)
+                continue
             if isinstance(node, A.Assign):
                 if scan_expr_calls(node.value, scope, owner):
                     changed = True
-                name = node.name
+                raw_name = node.name
+                if isinstance(node.value, A.Borrow) and node.op == "=":
+                    alias_map[raw_name] = alias_map.get(node.value.target, node.value.target)
+                name = alias_map.get(raw_name, raw_name) if (node.op != "=" or (raw_name in alias_map and not isinstance(node.value, A.Borrow))) else raw_name
                 vt = _infer_expr_type(node.value, scope, info.funcs)
                 if node.op == "/=":
                     old = scope.get(name, "unknown")
@@ -637,6 +980,9 @@ def analyze(program: A.Program) -> TypeInfo:
                             if new != old:
                                 scope[name] = new
                                 changed = True
+                if raw_name != name and name in scope and scope.get(raw_name) != scope[name]:
+                    scope[raw_name] = scope[name]
+                    changed = True
             elif isinstance(node, A.IndexAssign):
                 if scan_expr_calls(node.target, scope, owner):
                     changed = True
@@ -648,7 +994,7 @@ def analyze(program: A.Program) -> TypeInfo:
                 if scan_expr_calls(node.value, scope, owner):
                     changed = True
                 if isinstance(node.target, A.Var):
-                    lname = node.target.name
+                    lname = alias_maps.get(owner.name if owner else "__main__", {}).get(node.target.name, node.target.name)
                     if lname in summed_lists:
                         if scope.get(lname) != "list_double":
                             scope[lname] = "list_double"
@@ -803,4 +1149,5 @@ def analyze(program: A.Program) -> TypeInfo:
             sig.ret_type = "double"
 
     _check_definite_init(main_stmts, func_nodes)
+    info.global_pure_borrows, info.func_pure_borrows = _check_hutang(main_stmts, func_nodes)
     return info

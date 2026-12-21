@@ -43,3 +43,6 @@ jobs:
 
       - name: Run safety regression test suite
         run: python3 tests/test_safety.py
+
+      - name: Run hutang (ownership & borrow checker) test suite
+        run: python3 tests/test_hutang.py

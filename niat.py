@@ -113,6 +113,7 @@ class NiatContinue(Exception):
     pass
 
 def jalankan_niat(kode, cli_args=None):
+    borrow_aliases = {}
     kode = normalisasi_bilingual(kode)
     env = {"args": list(cli_args or []), "jumlah_arg": len(cli_args or [])}
     _in_try = [False]
@@ -139,6 +140,8 @@ def jalankan_niat(kode, cli_args=None):
     def _panggil_fungsi_vals(nama_fn, arg_vals):
         param_names, f_start, f_end = fungsi[nama_fn]
         env_lama = env.copy()
+        borrow_lama = dict(borrow_aliases)
+        borrow_aliases.clear()
         for p, v in zip(param_names, arg_vals):
             env[p] = v
         ret_val = None
@@ -148,6 +151,8 @@ def jalankan_niat(kode, cli_args=None):
             ret_val = r.value
         env.clear()
         env.update(env_lama)
+        borrow_aliases.clear()
+        borrow_aliases.update(borrow_lama)
         return ret_val
 
     def panggil_fungsi(nama_fn, arg_str):
@@ -156,6 +161,18 @@ def jalankan_niat(kode, cli_args=None):
 
     def evaluasi_ekspresi(eksp):
         eksp = eksp.strip()
+        for _bk, _bt in borrow_aliases.items():
+            if _bt in env:
+                env[_bk] = env[_bt]
+        m_oper = re.match(r'^oper\s+(\w+)$', eksp)
+        if m_oper:
+            return env.get(m_oper.group(1), m_oper.group(1))
+        m_hm = re.match(r'^hutang\s+ubah\s+(\w+)$', eksp)
+        if m_hm:
+            return env.get(m_hm.group(1), m_hm.group(1))
+        m_hr = re.match(r'^hutang\s+(\w+)$', eksp)
+        if m_hr:
+            return env.get(m_hr.group(1), m_hr.group(1))
 
         m_tanya = re.match(r'^tanya\s+"([^"]*)"$', eksp)
         if m_tanya:
@@ -264,6 +281,11 @@ def jalankan_niat(kode, cli_args=None):
                 raise NiatBreak()
             elif baris == "lanjut":
                 raise NiatContinue()
+            elif baris.startswith("lunas "):
+                _ln = baris[6:].strip()
+                borrow_aliases.pop(_ln, None)
+                env.pop(_ln, None)
+                idx += 1
             elif baris.startswith("jalankan "):
                 _cmd = baris[9:].strip().strip('"')
                 import subprocess as _sp
@@ -283,9 +305,10 @@ def jalankan_niat(kode, cli_args=None):
                             val = float(val) if '.' in val else int(val)
                         except ValueError:
                             pass
-                    if v_list not in env or not isinstance(env[v_list], list):
-                        env[v_list] = []
-                    env[v_list].append(val)
+                    _tlist = borrow_aliases.get(v_list, v_list)
+                    if _tlist not in env or not isinstance(env[_tlist], list):
+                        env[_tlist] = []
+                    env[_tlist].append(val)
                 idx += 1
             elif baris.startswith("simpan "):
                 m_simpan_lit = re.match(r'^simpan\s+"([^"]+)"\s+(.+)$', baris)
@@ -405,19 +428,23 @@ def jalankan_niat(kode, cli_args=None):
             elif re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris):
                 m_ca = re.match(r'^(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$', baris)
                 kiri_ca, op_ca, kanan_ca = m_ca.group(1), m_ca.group(2), m_ca.group(3).strip()
+                _tgt_ca = borrow_aliases.get(kiri_ca, kiri_ca)
                 val_ca = evaluasi_ekspresi(kanan_ca)
-                cur_ca = env.get(kiri_ca, 0)
+                cur_ca = env.get(_tgt_ca, 0)
                 if op_ca == "+=":
                     if isinstance(cur_ca, str) or isinstance(val_ca, str):
-                        env[kiri_ca] = str(cur_ca) + str(val_ca)
+                        _res_ca = str(cur_ca) + str(val_ca)
                     else:
-                        env[kiri_ca] = cur_ca + val_ca
+                        _res_ca = cur_ca + val_ca
                 elif op_ca == "-=":
-                    env[kiri_ca] = cur_ca - val_ca
+                    _res_ca = cur_ca - val_ca
                 elif op_ca == "*=":
-                    env[kiri_ca] = cur_ca * val_ca
+                    _res_ca = cur_ca * val_ca
                 elif op_ca == "/=":
-                    env[kiri_ca] = cur_ca / val_ca
+                    _res_ca = cur_ca / val_ca
+                env[_tgt_ca] = _res_ca
+                if _tgt_ca != kiri_ca:
+                    env[kiri_ca] = _res_ca
                 idx += 1
             elif "=" in baris:
                 kiri, kanan = baris.split("=", 1)
@@ -432,7 +459,23 @@ def jalankan_niat(kode, cli_args=None):
                     else:
                         target_obj[key_val] = val_rhs
                 else:
-                    env[kiri_s] = val_rhs
+                    _kanan_s = kanan.strip()
+                    _mb_mut = re.match(r'^hutang\s+ubah\s+(\w+)$', _kanan_s)
+                    _mb_ro = re.match(r'^hutang\s+(\w+)$', _kanan_s)
+                    if _mb_mut:
+                        _rt = borrow_aliases.get(_mb_mut.group(1), _mb_mut.group(1))
+                        borrow_aliases[kiri_s] = _rt
+                        env[kiri_s] = env.get(_rt)
+                    elif _mb_ro:
+                        _rt = borrow_aliases.get(_mb_ro.group(1), _mb_ro.group(1))
+                        borrow_aliases[kiri_s] = _rt
+                        env[kiri_s] = env.get(_rt)
+                    elif kiri_s in borrow_aliases:
+                        _rt = borrow_aliases[kiri_s]
+                        env[_rt] = val_rhs
+                        env[kiri_s] = val_rhs
+                    else:
+                        env[kiri_s] = val_rhs
                 idx += 1
             else:
                 print(f"[Niat Error] Baris {idx+1} tidak dikenali: {baris}")

@@ -102,6 +102,21 @@ class SumList:
     col: int = 0
 
 
+@dataclass
+class Borrow:
+    target: str
+    mutable: bool = False
+    line: int = 0
+    col: int = 0
+
+
+@dataclass
+class Move:
+    target: str
+    line: int = 0
+    col: int = 0
+
+
 # --- Statements ---
 
 @dataclass
@@ -228,6 +243,13 @@ class Break:
 
 @dataclass
 class Continue:
+    line: int = 0
+    col: int = 0
+
+
+@dataclass
+class Lunas:
+    target: str
     line: int = 0
     col: int = 0
 

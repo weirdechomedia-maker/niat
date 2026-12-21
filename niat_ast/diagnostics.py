@@ -17,6 +17,12 @@ def _suggest_hint(message: str) -> Optional[str]:
         return "periksa kembali jumlah parameter pada definisi 'tugas' dan argumen saat memanggilnya."
     if "belum diinisialisasi" in low:
         return "beri nilai awal (mis. x = 0 atau x = \"\") sebelum variabel ini dibaca."
+    if "dipindahkan ('oper')" in low or "sudah dipindahkan" in low:
+        return "gunakan 'hutang' bila hanya ingin meminjam sementara, atau isi ulang variabel sebelum dipakai lagi."
+    if "sedang dihutang" in low or "pinjaman baca" in low or "hutang ubah" in low:
+        return "tutup pinjaman dengan 'lunas <nama>' terlebih dahulu, atau gunakan 'hutang ubah' bila perlu memodifikasi."
+    if "sudah lunas" in low or "bukan pinjaman" in low or "mengembalikan pinjaman" in low:
+        return "pastikan variabel berasal dari 'hutang'/'hutang ubah' yang masih aktif dan belum ditutup dengan 'lunas'."
     return None
 
 

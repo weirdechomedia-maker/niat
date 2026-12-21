@@ -173,6 +173,8 @@ class CCodeGen:
         self.wasm = wasm
         self.safe = safe
         self._cur_params: Set[str] = set()
+        self._aliases: Dict[str, str] = {}
+        self._pure_borrows: Set[str] = set()
         self.tmp_id = 0
 
     def next_id(self, prefix: str) -> str:
@@ -212,7 +214,9 @@ class CCodeGen:
                 psig = ", ".join(f"{c_type_for(sig.param_types[p])} {p}" for p in sig.params)
                 body_lines: List[str] = []
                 self._cur_params = set(sig.params)
-                hoisted = self._emit_hoist_decls(sig.local_types, set(sig.params), "    ")
+                self._aliases = {}
+                self._pure_borrows = self.info.func_pure_borrows.get(sig.name, set())
+                hoisted = self._emit_hoist_decls(sig.local_types, set(sig.params) | self._pure_borrows, "    ")
                 body_lines.extend(hoisted)
                 self._emit_block(
                     stmt.body,
@@ -226,11 +230,13 @@ class CCodeGen:
                 func_chunks.append(f"{'' if self.wasm else 'static '}{ret_c} {stmt.name}({psig}) {{\n" + "\n".join(body_lines) + "\n}\n")
 
         self._cur_params = set()
+        self._aliases = {}
+        self._pure_borrows = self.info.global_pure_borrows
         main_lines: List[str] = [
             "    _niat_argc = argc;",
             "    _niat_argv = argv;",
         ]
-        main_lines.extend(self._emit_hoist_decls(self.info.global_types, set(), "    "))
+        main_lines.extend(self._emit_hoist_decls(self.info.global_types, self._pure_borrows, "    "))
         self._emit_block(
             main_stmts,
             main_lines,
@@ -275,8 +281,13 @@ class CCodeGen:
         return out
 
     def _expr_type(self, expr, scope: Dict[str, str], rename: Dict[str, str]) -> str:
-        if isinstance(expr, A.Var) and expr.name in rename:
-            return "long"
+        if isinstance(expr, (A.Borrow, A.Move)):
+            return self._expr_type(A.Var(name=expr.target, line=expr.line, col=expr.col), scope, rename)
+        if isinstance(expr, A.Var):
+            nm = self._aliases.get(expr.name, expr.name)
+            if nm in rename:
+                return "long"
+            return scope.get(nm, "unknown")
         return _infer_expr_type(expr, scope, self.info.funcs)
 
     def _fmt_to_printf(
@@ -316,7 +327,7 @@ class CCodeGen:
         if t == "str":
             return ce
         if t == "double":
-            if isinstance(expr, A.Var) and expr.name in promoted and expr.name not in rename:
+            if isinstance(expr, A.Var) and self._aliases.get(expr.name, expr.name) in promoted and self._aliases.get(expr.name, expr.name) not in rename:
                 return f"niat_str_auto({ce})"
             return f"niat_str_double({ce})"
         return f"niat_str_long((long)({ce}))"
@@ -330,15 +341,18 @@ class CCodeGen:
             return "1" if expr.value else "0"
         if isinstance(expr, A.StringLit):
             return f'"{c_escape(expr.value)}"'
+        if isinstance(expr, (A.Borrow, A.Move)):
+            return self._emit_expr(A.Var(name=expr.target, line=expr.line, col=expr.col), scope, promoted, rename)
         if isinstance(expr, A.Var):
-            if expr.name in rename:
-                return rename[expr.name]
-            if expr.name == "jumlah_arg":
+            nm = self._aliases.get(expr.name, expr.name)
+            if nm in rename:
+                return rename[nm]
+            if nm == "jumlah_arg":
                 return "niat_jumlah_arg()"
-            return expr.name
+            return nm
         if isinstance(expr, A.SumList):
             if isinstance(expr.target, A.Var):
-                nm = expr.target.name
+                nm = self._aliases.get(expr.target.name, expr.target.name)
                 return f"((double)niat_jumlah_long_list({nm}, {nm}_len))" if scope.get(nm) == "list_long" else f"niat_jumlah_list({nm}, {nm}_len)"
             raise RuntimeError("jumlah dari hanya mendukung nama variabel list")
         if isinstance(expr, A.UnaryOp):
@@ -399,7 +413,7 @@ class CCodeGen:
                     return f"niat_dict_get_int_str(&{te}, (long)({ie}))"
                 ke = self._emit_to_str(expr.index, scope, promoted, rename)
                 return f"niat_dict_get_str(&{te}, {ke})"
-            if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(expr.target, A.Var) and expr.target.name not in self._cur_params and expr.target.name not in rename:
+            if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(expr.target, A.Var) and self._aliases.get(expr.target.name, expr.target.name) not in self._cur_params and self._aliases.get(expr.target.name, expr.target.name) not in rename:
                 ln = getattr(expr, "line", 0)
                 return f"{te}[niat_bounds_check((long)({ie}), {te}_len, {ln})]"
             return f"{te}[(long)({ie})]"
@@ -512,7 +526,7 @@ class CCodeGen:
                 return f"niat_tanya({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in LEN_BUILTINS:
                 if a and isinstance(a[0], A.Var) and scope.get(a[0].name) in ("list_long", "list_double", "list_str", "list_empty"):
-                    return f"{a[0].name}_len"
+                    return f"{self._aliases.get(a[0].name, a[0].name)}_len"
                 return f"niat_jumlah({self._emit_to_str(a[0], scope, promoted, rename)})"
             c_args = ", ".join(self._emit_expr(arg, scope, promoted, rename) for arg in a)
             return f"{nm}({c_args})"
@@ -580,8 +594,24 @@ class CCodeGen:
         ret_type: str,
     ):
         for node in stmts:
+            if isinstance(node, A.Lunas):
+                self._aliases.pop(node.target, None)
+                continue
             if isinstance(node, A.Assign):
-                name = node.name
+                if isinstance(node.value, A.Borrow) and node.op == "=":
+                    self._aliases[node.name] = self._aliases.get(node.value.target, node.value.target)
+                    continue
+                if isinstance(node.value, A.Move) and node.op == "=":
+                    src_nm = self._aliases.get(node.value.target, node.value.target)
+                    dst_nm = self._aliases.get(node.name, node.name)
+                    dt = scope.get(dst_nm, scope.get(src_nm, "long"))
+                    if dt in ("list_double", "list_long", "list_str"):
+                        out.append(f"{indent}{dst_nm} = {src_nm}; {dst_nm}_len = {src_nm}_len; {dst_nm}_cap = {src_nm}_cap;")
+                        out.append(f"{indent}{src_nm} = NULL; {src_nm}_len = 0; {src_nm}_cap = 0;")
+                    else:
+                        out.append(f"{indent}{dst_nm} = {src_nm};")
+                    continue
+                name = self._aliases.get(node.name, node.name)
                 lhs = rename.get(name, name)
                 t = "long" if name in rename else scope.get(name, "long")
                 if isinstance(node.value, A.ListLit) and node.op == "=":
@@ -633,7 +663,7 @@ class CCodeGen:
                         else:
                             out.append(f"{indent}niat_dict_set_num(&{te}, {ke}, (double)({ve}));")
                 else:
-                    if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(node.target, A.Var) and node.target.name not in self._cur_params and node.target.name not in rename:
+                    if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(node.target, A.Var) and self._aliases.get(node.target.name, node.target.name) not in self._cur_params and self._aliases.get(node.target.name, node.target.name) not in rename:
                         ln = getattr(node, "line", 0)
                         out.append(f"{indent}{te}[niat_bounds_check((long)({ie}), {te}_len, {ln})] {node.op} {ve};")
                     else:
@@ -641,7 +671,7 @@ class CCodeGen:
 
             elif isinstance(node, A.Append):
                 if isinstance(node.target, A.Var):
-                    lname = node.target.name
+                    lname = self._aliases.get(node.target.name, node.target.name)
                     lt = scope.get(lname, "list_double")
                     if lt == "list_str":
                         ve = self._emit_to_str(node.value, scope, promoted, rename)
