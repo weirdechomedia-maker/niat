@@ -5,9 +5,10 @@ from .codegen_c import load_source_with_imports, transpile_ast_to_c
 from .diagnostics import format_diagnostic
 from .lexer import LexError
 from .parser import ParseError
+from .typecheck import SemanticError
 
 
-def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False):
+def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False, safe: bool = False):
     kode = load_source_with_imports(file_nt)
     if output:
         out_bin = os.path.abspath(output)
@@ -22,9 +23,14 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         label_bin = out_bin
 
     try:
-        kode_c = transpile_ast_to_c(kode, wasm=wasm)
-    except (LexError, ParseError) as err:
-        err_code = "E0001" if isinstance(err, LexError) else "E0002"
+        kode_c = transpile_ast_to_c(kode, wasm=wasm, safe=safe)
+    except (LexError, ParseError, SemanticError) as err:
+        if isinstance(err, LexError):
+            err_code = "E0001"
+        elif isinstance(err, ParseError):
+            err_code = "E0002"
+        else:
+            err_code = "E0003"
         print(
             format_diagnostic(
                 file_path=file_nt,

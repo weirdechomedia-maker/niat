@@ -2237,6 +2237,7 @@ def build_niat(file_nt, keep_c=False):
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "--wasm":
         keep_c = False
+        safe = False
         out_path = ""
         files = []
         i = 2
@@ -2244,6 +2245,9 @@ if __name__ == "__main__":
             a = sys.argv[i]
             if a == "--keep-c":
                 keep_c = True
+                i += 1
+            elif a == "--safe":
+                safe = True
                 i += 1
             elif a in ("-o", "--output"):
                 if i + 1 >= len(sys.argv):
@@ -2258,12 +2262,13 @@ if __name__ == "__main__":
             print("Pemakaian: niat --wasm <file.nt> [--keep-c] [-o out.wasm]")
             sys.exit(1)
         from niat_ast.__main__ import build_ast
-        build_ast(files[0], keep_c=keep_c, output=out_path, wasm=True)
+        build_ast(files[0], keep_c=keep_c, output=out_path, wasm=True, safe=safe)
         sys.exit(0)
 
     if len(sys.argv) >= 2 and sys.argv[1] == "--build":
         raw_args = sys.argv[2:]
         keep_c = False
+        safe = False
         use_legacy = False
         out_path = ""
         files = []
@@ -2272,6 +2277,9 @@ if __name__ == "__main__":
             a = raw_args[i]
             if a == "--keep-c":
                 keep_c = True
+                i += 1
+            elif a == "--safe":
+                safe = True
                 i += 1
             elif a == "--legacy":
                 use_legacy = True
@@ -2304,7 +2312,7 @@ if __name__ == "__main__":
             if niat_dir not in sys.path:
                 sys.path.insert(0, niat_dir)
             from niat_ast.__main__ import build_ast
-            build_ast(files[0], keep_c=keep_c, output=out_path)
+            build_ast(files[0], keep_c=keep_c, output=out_path, safe=safe)
     elif len(sys.argv) >= 2 and sys.argv[1] in ("-v", "--version", "version"):
         print("Niat Language v1.4.1")
     elif len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help", "help"):

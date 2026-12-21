@@ -14,6 +14,13 @@ STR_BUILTINS = {
 LEN_BUILTINS = {"panjang", "len"}
 
 
+class SemanticError(Exception):
+    def __init__(self, message: str, line: int = 1, col: int = 1):
+        super().__init__(message)
+        self.line = line
+        self.col = col
+
+
 def join_scalar(t1: str, t2: str) -> str:
     if t1 == "unknown":
         return t2
@@ -292,9 +299,57 @@ def _infer_param_str_usage(body: List[object], params: Set[str], str_params: Set
             _infer_param_str_usage([node.expr], params, str_params)
 
 
+def _infer_param_list_usage(body: List[object], params: Set[str], list_params: Set[str]):
+    for node in body:
+        if isinstance(node, (A.Index, A.IndexAssign)):
+            if isinstance(node.target, A.Var) and node.target.name in params:
+                list_params.add(node.target.name)
+            sub = [node.target, node.index]
+            if isinstance(node, A.IndexAssign):
+                sub.append(node.value)
+            _infer_param_list_usage(sub, params, list_params)
+        elif isinstance(node, A.SumList):
+            if isinstance(node.target, A.Var) and node.target.name in params:
+                list_params.add(node.target.name)
+            _infer_param_list_usage([node.target], params, list_params)
+        elif isinstance(node, A.Append):
+            if isinstance(node.target, A.Var) and node.target.name in params:
+                list_params.add(node.target.name)
+            _infer_param_list_usage([node.value, node.target], params, list_params)
+        elif isinstance(node, A.BinOp):
+            _infer_param_list_usage([node.left, node.right], params, list_params)
+        elif isinstance(node, A.UnaryOp):
+            _infer_param_list_usage([node.operand], params, list_params)
+        elif isinstance(node, A.Call):
+            _infer_param_list_usage(node.args, params, list_params)
+        elif isinstance(node, A.Assign):
+            _infer_param_list_usage([node.value], params, list_params)
+        elif isinstance(node, A.Return) and node.value is not None:
+            _infer_param_list_usage([node.value], params, list_params)
+        elif isinstance(node, A.If):
+            _infer_param_list_usage([node.cond] + node.body + node.else_body, params, list_params)
+            for c, b in node.elifs:
+                _infer_param_list_usage([c] + b, params, list_params)
+        elif isinstance(node, A.While):
+            _infer_param_list_usage([node.cond] + node.body, params, list_params)
+        elif isinstance(node, A.Repeat):
+            _infer_param_list_usage([node.count] + node.body, params, list_params)
+        elif isinstance(node, A.ForEach):
+            _infer_param_list_usage([node.iterable] + node.body, params, list_params)
+        elif isinstance(node, A.TryCatch):
+            _infer_param_list_usage(node.try_body + node.catch_body, params, list_params)
+        elif isinstance(node, A.Print):
+            _infer_param_list_usage(node.args, params, list_params)
+        elif isinstance(node, A.Save):
+            _infer_param_list_usage([node.path, node.value], params, list_params)
+        elif isinstance(node, A.ExprStmt):
+            _infer_param_list_usage([node.expr], params, list_params)
+
+
 def analyze(program: A.Program) -> TypeInfo:
     info = TypeInfo()
     func_nodes: List[A.FuncDef] = []
+    inferred_list_params: Dict[str, Set[str]] = {}
     main_stmts: List[object] = []
 
     for stmt in program.body:
@@ -312,6 +367,9 @@ def analyze(program: A.Program) -> TypeInfo:
             _infer_param_str_usage(stmt.body, set(stmt.params), str_ps)
             for p in str_ps:
                 sig.param_types[p] = "str"
+            list_ps: Set[str] = set()
+            _infer_param_list_usage(stmt.body, set(stmt.params), list_ps)
+            inferred_list_params[stmt.name] = list_ps
             _collect_summed_lists(stmt.body, sig.summed_lists)
             info.funcs[stmt.name] = sig
         else:
@@ -326,6 +384,12 @@ def analyze(program: A.Program) -> TypeInfo:
                 if scan_expr_calls(arg, scope, owner):
                     changed = True
             sig = info.funcs.get(expr.name)
+            if sig and len(expr.args) != len(sig.params):
+                raise SemanticError(
+                    f"Fungsi '{sig.name}' butuh {len(sig.params)} argumen, tapi dipanggil dengan {len(expr.args)} argumen.",
+                    getattr(expr, "line", 1),
+                    getattr(expr, "col", 1),
+                )
             if sig and len(expr.args) == len(sig.params):
                 is_self = owner is not None and owner.name == sig.name
                 if not is_self and not sig.called:
@@ -591,7 +655,10 @@ def analyze(program: A.Program) -> TypeInfo:
         sig = info.funcs[fn.name]
         for p in sig.params:
             if sig.param_types[p] == "unknown":
-                sig.param_types[p] = "double"
+                if p in inferred_list_params.get(fn.name, set()):
+                    sig.param_types[p] = "list_double"
+                else:
+                    sig.param_types[p] = "double"
             sig.local_types[p] = sig.param_types[p]
         for k, v in list(sig.local_types.items()):
             if v == "unknown":
