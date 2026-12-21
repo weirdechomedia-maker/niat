@@ -13,10 +13,10 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ---
 
-## Pembaruan Keamanan (Setelah v1.4.1)
+## Pembaruan Keamanan (Setelah v1.4.1, belum diberi nomor rilis)
 - **Mode Aman (`--safe`):** *Bounds checking* opt-in untuk akses dan penulisan list lokal/global pada target native C (`--build --safe`) dan freestanding WASM (`--wasm --safe`), plus dukungan `niat_list_push` / `niat_long_list_push` di `WASM_RUNTIME_C` dan auto-inferensi parameter array WASM.
 - **Diagnostik Compiler (`E0003`–`E0007`):** Pemeriksaan aritas fungsi (`E0003`), variabel belum diinisialisasi termasuk cabang `jika`/`lain` (`E0004`), serta format pesan error ala Rust dengan petunjuk `= help:`.
-- **Hutang Lite (Opt-in):** Sintaks kepemilikan dan peminjaman (`oper`, `hutang`, `hutang ubah`, `lunas`) dengan pemeriksaan `E0005`–`E0007` dan *zero-overhead aliasing* di C/WASM serta dukungan paritas di interpreter Python (`niat.py`).
+- **Hutang Lite (Opt-in):** Sintaks kepemilikan dan peminjaman (`oper`, `hutang`, `hutang ubah`, `lunas`) dengan pemeriksaan `E0005`–`E0007` di compiler AST (`--build`/`--wasm`) dan aliasing langsung di C/WASM; interpreter Python (`niat.py`) menjalankan sintaksnya tanpa pemeriksaan statis tersebut.
 - **Regression Suite CI:** 52/52 test lolos otomatis di CI (6 suite: `22` parity, `9` wasm, `2` diagnostics, `4` runtime, `8` safety, `7` hutang).
 
 ## Yang Baru di v1.4.1
@@ -71,13 +71,15 @@ Pengujian `examples/bench.nt` (hasil akhir `125000012500000.0`):
 
 ## Instalasi & Lokasi
 
-- **Transpiler & Interpreter:** `/opt/niat/niat.py`
-- **Engine AST (Default):** `/opt/niat/niat_ast/`
-- **Skrip Instalasi:** `/opt/niat/install.sh` (`./install.sh`)
+- **Transpiler & Interpreter:** `niat.py`
+- **Engine AST (Default):** `niat_ast/`
+- **Skrip Instalasi:** `install.sh` (`./install.sh`)
 - **CLI Global:** `/usr/local/bin/niat`
-- **Test Suite (CI 6 suite / 52 test):** `test_parity.py`, `test_wasm.py`, `test_diagnostics.py`, `test_runtime.py`, `test_safety.py`, `test_hutang.py` (di `/opt/niat/tests/`)
-- **Contoh Program:** `/opt/niat/examples/`
-- **Ekstensi VS Code:** `/opt/niat/vscode-niat/`
+- **Test Suite (CI 6 suite / 52 test):** `test_parity.py`, `test_wasm.py`, `test_diagnostics.py`, `test_runtime.py`, `test_safety.py`, `test_hutang.py` (di `tests/`)
+- **Contoh Program:** `examples/`
+- **Ekstensi VS Code:** `vscode-niat/`
+
+> Semua jalur di atas relatif terhadap folder repo. Skrip instalasi menyalinnya ke `/opt/niat` (di Termux: `$PREFIX/opt/niat`), sehingga perintah di bagian berikutnya bisa dijalankan dari folder repo, atau dengan awalan `/opt/niat/` setelah terinstal.
 
 ---
 
@@ -85,29 +87,29 @@ Pengujian `examples/bench.nt` (hasil akhir `125000012500000.0`):
 
 ```bash
 # 1. Jalankan langsung (mode interpreter)
-python3 /opt/niat/niat.py program.nt
-python3 /opt/niat/niat.py program.nt arg1 arg2
+python3 niat.py program.nt
+python3 niat.py program.nt arg1 arg2
 
 # 2. Build native binary (DEFAULT: 2-pass AST)
-python3 /opt/niat/niat.py --build examples/bench.nt
-python3 /opt/niat/niat.py --build examples/bench.nt -o /tmp/bench --keep-c
-python3 /opt/niat/niat.py --build program.nt -o /tmp/program --safe
+python3 niat.py --build examples/bench.nt
+python3 niat.py --build examples/bench.nt -o /tmp/bench --keep-c
+python3 niat.py --build program.nt -o /tmp/program --safe
 
 # 3. Fallback ke engine regex v1.2.4
-python3 /opt/niat/niat.py --build examples/bench.nt --legacy
-python3 /opt/niat/niat.py --build examples/bench.nt --legacy --keep-c
+python3 niat.py --build examples/bench.nt --legacy
+python3 niat.py --build examples/bench.nt --legacy --keep-c
 
 # 4. Build WebAssembly freestanding (0 import)
-python3 /opt/niat/niat.py --wasm program.nt -o program.wasm --keep-c
-python3 /opt/niat/niat.py --wasm program.nt -o program.wasm --safe
+python3 niat.py --wasm program.nt -o program.wasm --keep-c
+python3 niat.py --wasm program.nt -o program.wasm --safe
 
 # 5. Jalankan seluruh suite pengujian (52 test)
-python3 /opt/niat/tests/test_parity.py
-python3 /opt/niat/tests/test_wasm.py
-python3 /opt/niat/tests/test_diagnostics.py
-python3 /opt/niat/tests/test_runtime.py
-python3 /opt/niat/tests/test_safety.py
-python3 /opt/niat/tests/test_hutang.py
+python3 tests/test_parity.py
+python3 tests/test_wasm.py
+python3 tests/test_diagnostics.py
+python3 tests/test_runtime.py
+python3 tests/test_safety.py
+python3 tests/test_hutang.py
 ```
 
 *(Jika sudah memasang CLI global lewat `./install.sh`, perintah singkat `niat version`, `niat run`, dan `niat build` juga tersedia.)*
@@ -156,14 +158,14 @@ python3 /opt/niat/tests/test_hutang.py
 
 ### Mode Aman (`--safe`)
 
-Secara default, build C dan WASM tidak menyisipkan pengecekan batas indeks agar tetap tanpa overhead runtime tambahan. Tambahkan flag `--safe` untuk mengaktifkan *bounds checking* pada akses dan penulisan list lokal/global (saat ini belum mencakup parameter list fungsi):
+Secara default, build C dan WASM tidak menyisipkan pengecekan batas indeks agar tetap tanpa overhead runtime tambahan. Tambahkan flag `--safe` untuk mengaktifkan *bounds checking* pada akses dan penulisan list lokal/global (saat ini belum mencakup parameter list fungsi: membaca `l[i]` di luar batas lewat parameter tidak dihentikan, walau memakai `--safe`):
 
 ```bash
 # Native C: berhenti dengan pesan error + nomor baris file .nt jika indeks di luar batas
-python3 /opt/niat/niat.py --build program.nt -o program --safe
+python3 niat.py --build program.nt -o program --safe
 
 # Freestanding WASM: memicu trap (__builtin_trap()) saat indeks di luar batas
-python3 /opt/niat/niat.py --wasm program.nt -o program.wasm --safe
+python3 niat.py --wasm program.nt -o program.wasm --safe
 ```
 
 ### Kode Diagnostik Compiler (`E0001`–`E0007`)
@@ -221,7 +223,15 @@ tampil cadangan[0]
 
 *(Output program di atas: `20`, `15`, `4`, `99`, `40`, `10`.)*
 
-**Batasan saat ini:** Pemeriksaan `hutang` berlaku dalam cakupan satu fungsi atau top-level (*intra-procedural*), belum memiliki kontrak pinjaman di signature parameter `tugas`, dan belum menerapkan *auto-free* (RAII) otomatis untuk `list`/`dict` lokal yang tidak di-`oper` atau dikembalikan.
+**Batasan saat ini:**
+
+- Pemeriksaan `hutang` berlaku dalam cakupan satu fungsi atau top-level (*intra-procedural*), dan belum memiliki kontrak pinjaman di signature parameter `tugas`.
+- Pengalihan nama lewat penugasan biasa (`alias = data`) belum dilacak. Setelah `oper data`, membaca lewat `alias` tidak memicu `E0005`: tanpa `--safe`, hasilnya bisa membaca data yang sudah dipindahkan atau menjadi *dangling pointer* bila pemilik baru melakukan `realloc`; dengan `--safe`, program berhenti dengan pesan *index out of bounds*.
+- Belum mendukung pinjaman per elemen (`hutang a[0]`) maupun *re-borrow* berantai (`r2 = hutang r1` ditolak `E0006`).
+- `lunas` yang hanya dipanggil di salah satu cabang `jika` dapat menyisakan status pinjaman aktif di luar cabang.
+- Belum ada *auto-free* (RAII) otomatis untuk `list`/`dict` lokal di dalam fungsi, dan `dst = oper src` pada list memindahkan pointer secara *shallow* tanpa `free()` buffer lama bila `dst` sudah memegang list lain.
+- Pemeriksaan statis `E0003`–`E0007` hanya aktif pada compiler AST (`--build` / `--wasm`), bukan pada mode interpreter Python (`python3 niat.py file.nt`) atau `--legacy`.
+- Karena itu, Hutang Lite bukan pengganti penuh *borrow checker* Rust: fitur ini menangkap kesalahan umum, bukan semua kesalahan.
 
 ---
 
@@ -239,7 +249,7 @@ tampil cadangan[0]
 
 ## Ekstensi VS Code (`vscode-niat/`)
 
-1. Salin folder `/opt/niat/vscode-niat/` ke direktori ekstensi VS Code (`~/.vscode/extensions/niat-lang` di Linux/macOS atau `%USERPROFILE%\.vscode\extensions\niat-lang` di Windows).
+1. Salin folder `vscode-niat/` (dari folder repo) ke direktori ekstensi VS Code (`~/.vscode/extensions/niat-lang` di Linux/macOS atau `%USERPROFILE%\.vscode\extensions\niat-lang` di Windows).
 2. Jalankan perintah `Developer: Reload Window` di VS Code.
 
 
@@ -249,7 +259,7 @@ Seluruh optimasi di bawah tetap menjaga **paritas 18/18 PASS** dan ukuran binary
 
 ### Benchmark: 100K Insert + 100K Lookup
 
-Diukur menggunakan `python3 /opt/niat/tests/bench_dict.py` (waktu terbaik dari 3 kali *run*, termasuk *startup* proses).
+Diukur menggunakan `python3 tests/bench_dict.py` (waktu terbaik dari 3 kali *run*, termasuk *startup* proses).
 
 #### 1. Integer Key (`d[i] = i`, cek `d[i] != ""`)
 
@@ -316,7 +326,7 @@ Sejak pembaruan `v1.3.1`, Niat mendukung kompilasi ke **WebAssembly freestanding
 
 ## Benchmark Reproduksibel (`tests/bench_all.py`)
 
-Jalankan `python3 /opt/niat/tests/bench_all.py` untuk mereproduksi perbandingan **Niat vs C vs Rust vs Node.js V8** (*prime counting*, `N = 200,000`, median 5× run):
+Jalankan `python3 tests/bench_all.py` untuk mereproduksi perbandingan **Niat vs C vs Rust vs Node.js V8** (*prime counting*, `N = 200,000`, median 5× run):
 
 | Target | Median (ms) | Size (KB) | Status |
 | :--- | ---: | ---: | :---: |
