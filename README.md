@@ -13,6 +13,12 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ---
 
+## Pembaruan Keamanan (Setelah v1.4.1)
+- **Mode Aman (`--safe`):** *Bounds checking* opt-in untuk akses dan penulisan list lokal/global pada target native C (`--build --safe`) dan freestanding WASM (`--wasm --safe`), plus dukungan `niat_list_push` / `niat_long_list_push` di `WASM_RUNTIME_C` dan auto-inferensi parameter array WASM.
+- **Diagnostik Compiler (`E0003`–`E0007`):** Pemeriksaan aritas fungsi (`E0003`), variabel belum diinisialisasi termasuk cabang `jika`/`lain` (`E0004`), serta format pesan error ala Rust dengan petunjuk `= help:`.
+- **Hutang Lite (Opt-in):** Sintaks kepemilikan dan peminjaman (`oper`, `hutang`, `hutang ubah`, `lunas`) dengan pemeriksaan `E0005`–`E0007` dan *zero-overhead aliasing* di C/WASM serta dukungan paritas di interpreter Python (`niat.py`).
+- **Regression Suite CI:** 52/52 test lolos otomatis di CI (6 suite: `22` parity, `9` wasm, `2` diagnostics, `4` runtime, `8` safety, `7` hutang).
+
 ## Yang Baru di v1.4.1
 - **Runtime & Memory Safety (`niat.py`):** Alokasi heap untuk `niat_concat_ss` & `niat_str_long` (anti-overwrite di loop), guard `NULL` pada `realloc`, serta sinkronisasi penyimpanan `NiatDict` dan nested call.
 - **HTTP Server Hardening (`codegen_c.py`):** Loop `niat_http_send_all` untuk mencegah partial `send()` dan pembatasan panjang header `snprintf`.
@@ -69,7 +75,7 @@ Pengujian `examples/bench.nt` (hasil akhir `125000012500000.0`):
 - **Engine AST (Default):** `/opt/niat/niat_ast/`
 - **Skrip Instalasi:** `/opt/niat/install.sh` (`./install.sh`)
 - **CLI Global:** `/usr/local/bin/niat`
-- **Test Suite:** `/opt/niat/tests/test_parity.py`
+- **Test Suite (CI 6 suite / 52 test):** `test_parity.py`, `test_wasm.py`, `test_diagnostics.py`, `test_runtime.py`, `test_safety.py`, `test_hutang.py` (di `/opt/niat/tests/`)
 - **Contoh Program:** `/opt/niat/examples/`
 - **Ekstensi VS Code:** `/opt/niat/vscode-niat/`
 
@@ -82,9 +88,10 @@ Pengujian `examples/bench.nt` (hasil akhir `125000012500000.0`):
 python3 /opt/niat/niat.py program.nt
 python3 /opt/niat/niat.py program.nt arg1 arg2
 
-# 2. Build native binary (DEFAULT: 2-pass AST v1.3.x)
+# 2. Build native binary (DEFAULT: 2-pass AST)
 python3 /opt/niat/niat.py --build examples/bench.nt
 python3 /opt/niat/niat.py --build examples/bench.nt -o /tmp/bench --keep-c
+python3 /opt/niat/niat.py --build program.nt -o /tmp/program --safe
 
 # 3. Fallback ke engine regex v1.2.4
 python3 /opt/niat/niat.py --build examples/bench.nt --legacy
@@ -92,9 +99,15 @@ python3 /opt/niat/niat.py --build examples/bench.nt --legacy --keep-c
 
 # 4. Build WebAssembly freestanding (0 import)
 python3 /opt/niat/niat.py --wasm program.nt -o program.wasm --keep-c
+python3 /opt/niat/niat.py --wasm program.nt -o program.wasm --safe
 
-# 5. Jalankan uji paritas PY vs C
+# 5. Jalankan seluruh suite pengujian (52 test)
 python3 /opt/niat/tests/test_parity.py
+python3 /opt/niat/tests/test_wasm.py
+python3 /opt/niat/tests/test_diagnostics.py
+python3 /opt/niat/tests/test_runtime.py
+python3 /opt/niat/tests/test_safety.py
+python3 /opt/niat/tests/test_hutang.py
 ```
 
 *(Jika sudah memasang CLI global lewat `./install.sh`, perintah singkat `niat version`, `niat run`, dan `niat build` juga tersedia.)*
@@ -123,6 +136,10 @@ python3 /opt/niat/tests/test_parity.py
 | Huruf kecil (v1.2) | `kecil(teks)` | `lower(teks)` |
 | Ganti teks (v1.2) | `ganti(teks, "a", "b")` | `replace(teks, "a", "b")` |
 | Perintah shell (v1.2) | `jalankan "uname -srm"` | `exec "uname -srm"` |
+| Pindah kepemilikan | `b = oper a` | — *(belum ada alias EN)* |
+| Pinjam baca | `r = hutang a` | — *(belum ada alias EN)* |
+| Pinjam tulis eksklusif | `w = hutang ubah a` | — *(belum ada alias EN)* |
+| Akhiri pinjaman | `lunas r` | — *(belum ada alias EN)* |
 
 ---
 
@@ -131,7 +148,80 @@ python3 /opt/niat/tests/test_parity.py
 - **List dinamis (angka & teks):** `keranjang = []`, `menu = ["Kopi", "Teh"]`, `tambah "Roti" ke menu`, `panjang(menu)`, `jumlah dari keranjang`
 - **Dictionary:** `barang = {"nama": "Kopi Susu", "harga": 18000}`, akses dengan `barang["nama"]`
 - **Argumen CLI:** `jumlah_arg` dan `argumen(0)`
-- **Auto-free & Auto-clean:** Alokasi memori list dinamis otomatis dibersihkan saat program selesai (`free()`), file `.c` sementara otomatis dihapus setelah compile (kecuali pakai `--keep-c`).
+- **Auto-free & Auto-clean:** Alokasi memori list dinamis di lingkup utama otomatis dibersihkan saat program selesai (`free()`), dan file `.c` sementara otomatis dihapus setelah compile (kecuali pakai `--keep-c`). *Auto-free* (RAII) per-blok untuk `list`/`dict` lokal di dalam fungsi belum diterapkan.
+
+---
+
+## Mode Aman (`--safe`), Diagnostik (`E0001`–`E0007`) & Hutang Lite
+
+### Mode Aman (`--safe`)
+
+Secara default, build C dan WASM tidak menyisipkan pengecekan batas indeks agar tetap tanpa overhead runtime tambahan. Tambahkan flag `--safe` untuk mengaktifkan *bounds checking* pada akses dan penulisan list lokal/global (saat ini belum mencakup parameter list fungsi):
+
+```bash
+# Native C: berhenti dengan pesan error + nomor baris file .nt jika indeks di luar batas
+python3 /opt/niat/niat.py --build program.nt -o program --safe
+
+# Freestanding WASM: memicu trap (__builtin_trap()) saat indeks di luar batas
+python3 /opt/niat/niat.py --wasm program.nt -o program.wasm --safe
+```
+
+### Kode Diagnostik Compiler (`E0001`–`E0007`)
+
+Error kompilasi memakai format ala Rust (kode error, path file, baris:kolom, penanda `^`, dan petunjuk `= help:`):
+
+| Kode | Kategori | Kondisi pemicu |
+| :--- | :--- | :--- |
+| `E0001` | Lexer | String tidak ditutup dengan tanda kutip ganda (`"`) atau karakter tidak dikenal. |
+| `E0002` | Parser | Blok belum ditutup (`selesai`/`end`), target assignment tidak valid, atau sintaks tidak lengkap. |
+| `E0003` | Aritas | Jumlah argumen saat memanggil `tugas` tidak sesuai jumlah parameter definisinya. |
+| `E0004` | Inisialisasi | Variabel dibaca atau dipakai dengan `+=`/`-=`/`*=`/`/=` sebelum diisi di semua jalur kontrol (termasuk cabang `jika`/`lain`). |
+| `E0005` | Kepemilikan (`oper`) | *Use-after-move*: variabel dipakai, dihutang, atau di-`oper` ulang setelah dipindahkan (termasuk lintas iterasi loop) sebelum diisi ulang. |
+| `E0006` | Pinjaman (`hutang`) | Menulis lewat pinjaman baca, mengubah/memindahkan pemilik saat sedang dipinjam, membuka `hutang ubah` saat ada pinjaman lain, atau mengakses pemilik saat sedang di-`hutang ubah`. |
+| `E0007` | Siklus hidup (`lunas`) | Memakai atau menghutang ulang setelah `lunas`, memanggil `lunas` pada variabel bukan pinjaman aktif, atau mengembalikan (`kembali`) pinjaman dari fungsi. |
+
+### Sintaks Hutang Lite (`oper`, `hutang`, `hutang ubah`, `lunas`)
+
+Fitur ini bersifat opsional—kode `.nt` lama tetap berjalan tanpa perubahan. Pada target C dan WASM, pinjaman diterjemahkan lewat *zero-overhead aliasing* langsung ke variabel asal tanpa menyalin data atau menambah pointer ganda, sementara interpreter Python (`niat.py`) menjaga paritas perilaku saat dijalankan langsung.
+
+- `hutang x` — pinjam baca (boleh beberapa pinjaman baca bersamaan).
+- `hutang ubah x` — pinjam tulis eksklusif (mutasi langsung ke `x`, tanpa akses paralel ke `x`).
+- `oper x` — memindahkan kepemilikan `x` (untuk list di C/WASM, pointer dipindah dan `x` direset ke `NULL`; `x` boleh dipakai lagi setelah diisi nilai baru lewat `x = ...`).
+- `lunas r` — mengakhiri pinjaman `r` secara eksplisit (pinjaman yang tidak ditutup otomatis berakhir di akhir blok/fungsi).
+
+```niat
+# Pinjam baca (boleh beberapa bersamaan)
+nilai = 10
+r1 = hutang nilai
+r2 = hutang nilai
+tampil r1 + r2
+lunas r1
+lunas r2
+
+# Pinjam tulis eksklusif pada skalar
+w = hutang ubah nilai
+w += 5
+lunas w
+tampil nilai
+
+# Pinjam tulis eksklusif pada list + pindah kepemilikan (oper)
+data = [10, 20, 30]
+wd = hutang ubah data
+wd[1] = 99
+tambah 40 ke wd
+tampil panjang(wd)
+lunas wd
+tampil data[1]
+tampil data[3]
+
+cadangan = oper data
+tampil cadangan[0]
+# Akses data[0] di sini memicu error[E0005] kecuali data diisi ulang terlebih dahulu
+```
+
+*(Output program di atas: `20`, `15`, `4`, `99`, `40`, `10`.)*
+
+**Batasan saat ini:** Pemeriksaan `hutang` berlaku dalam cakupan satu fungsi atau top-level (*intra-procedural*), belum memiliki kontrak pinjaman di signature parameter `tugas`, dan belum menerapkan *auto-free* (RAII) otomatis untuk `list`/`dict` lokal yang tidak di-`oper` atau dikembalikan.
 
 ---
 
