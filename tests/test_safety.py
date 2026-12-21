@@ -105,9 +105,90 @@ const fs = require('fs');
         assert r.returncode == 0 and "TRAPPED_OK" in r.stdout, f"WASM trap gagal:\n{r.stdout}\n{r.stderr}"
     print("PASS wasm_safe_bounds_trap")
 
+def test_uninit_var_e0004():
+    code = """
+tampil belum_ada
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "uninit.nt")
+        out = os.path.join(td, "uninit")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        res = run([sys.executable, NIAT_PY, "--build", nt, "-o", out])
+        assert res.returncode != 0, "Seharusnya gagal karena variabel belum diinisialisasi"
+        assert "E0004" in res.stderr and "help:" in res.stderr, f"Harusnya E0004 + help:\n{res.stderr}"
+    print("PASS uninit_var_e0004")
+
+def test_uninit_branch_e0004():
+    code = """
+a = 1
+jika a > 0
+    pesan = "ok"
+selesai
+tampil pesan
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "uninit_br.nt")
+        out = os.path.join(td, "uninit_br")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        res = run([sys.executable, NIAT_PY, "--build", nt, "-o", out])
+        assert res.returncode != 0, "Seharusnya gagal karena 'pesan' hanya diisi di cabang jika"
+        assert "E0004" in res.stderr, f"Harusnya E0004:\n{res.stderr}"
+    print("PASS uninit_branch_e0004")
+
+def test_init_both_branches_and_early_return_ok():
+    code = """
+tugas cek(x)
+    jika x > 0
+        hasil = 10
+    lain
+        kembali 0
+    selesai
+    kembali hasil
+selesai
+
+a = 2
+jika a > 1
+    label = "besar"
+lain
+    label = "kecil"
+selesai
+tampil label, cek(5)
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "init_ok.nt")
+        out = os.path.join(td, "init_ok")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        res = run([sys.executable, NIAT_PY, "--build", nt, "-o", out])
+        assert res.returncode == 0, f"Seharusnya lolos kompilasi:\n{res.stdout}\n{res.stderr}"
+        r = run([out])
+        assert r.returncode == 0 and "besar 10" in r.stdout, f"Output tidak sesuai:\n{r.stdout}\n{r.stderr}"
+    print("PASS init_both_branches_and_early_return_ok")
+
+def test_uninit_compound_assign_e0004():
+    code = """
+total += 5
+tampil total
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "uninit_cmp.nt")
+        out = os.path.join(td, "uninit_cmp")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        res = run([sys.executable, NIAT_PY, "--build", nt, "-o", out])
+        assert res.returncode != 0, "Seharusnya gagal karena 'total += 5' sebelum inisialisasi"
+        assert "E0004" in res.stderr, f"Harusnya E0004:\n{res.stderr}"
+    print("PASS uninit_compound_assign_e0004")
+
 if __name__ == "__main__":
     test_wasm_auto_list_param_inference()
     test_arity_error_e0003()
     test_native_safe_bounds_check()
     test_wasm_safe_bounds_trap()
-    print("ALL SAFETY TESTS PASSED (4/4)")
+    test_uninit_var_e0004()
+    test_uninit_branch_e0004()
+    test_init_both_branches_and_early_return_ok()
+    test_uninit_compound_assign_e0004()
+    print("ALL SAFETY TESTS PASSED (8/8)")

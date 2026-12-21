@@ -13,6 +13,10 @@ def _suggest_hint(message: str) -> Optional[str]:
         return "hapus karakter ilegal tersebut atau bungkus di dalam string \"...\"."
     if "target assignment tidak valid" in low:
         return "sisi kiri '=' hanya boleh berupa nama variabel atau akses indeks (mis. a[0])."
+    if "butuh " in low and "argumen" in low:
+        return "periksa kembali jumlah parameter pada definisi 'tugas' dan argumen saat memanggilnya."
+    if "belum diinisialisasi" in low:
+        return "beri nilai awal (mis. x = 0 atau x = \"\") sebelum variabel ini dibaca."
     return None
 
 

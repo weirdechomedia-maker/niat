@@ -12,13 +12,15 @@ STR_BUILTINS = {
     "ganti", "replace", "baca", "read", "tanya", "input", "argumen",
 }
 LEN_BUILTINS = {"panjang", "len"}
+BUILTIN_VARS = {"jumlah_arg"}
 
 
 class SemanticError(Exception):
-    def __init__(self, message: str, line: int = 1, col: int = 1):
+    def __init__(self, message: str, line: int = 1, col: int = 1, code: str = "E0003"):
         super().__init__(message)
         self.line = line
         self.col = col
+        self.code = code
 
 
 def join_scalar(t1: str, t2: str) -> str:
@@ -344,6 +346,132 @@ def _infer_param_list_usage(body: List[object], params: Set[str], list_params: S
             _infer_param_list_usage([node.path, node.value], params, list_params)
         elif isinstance(node, A.ExprStmt):
             _infer_param_list_usage([node.expr], params, list_params)
+
+
+def _check_definite_init(main_stmts: List[object], func_nodes: List[A.FuncDef]):
+    def check_expr(expr, inited: Set[str]):
+        if expr is None:
+            return
+        if isinstance(expr, A.Var):
+            if expr.name not in inited and expr.name not in BUILTIN_VARS:
+                raise SemanticError(
+                    f"Variabel '{expr.name}' dipakai sebelum diinisialisasi.",
+                    getattr(expr, "line", 1) or 1,
+                    getattr(expr, "col", 1) or 1,
+                    code="E0004",
+                )
+        elif isinstance(expr, A.BinOp):
+            check_expr(expr.left, inited)
+            check_expr(expr.right, inited)
+        elif isinstance(expr, A.UnaryOp):
+            check_expr(expr.operand, inited)
+        elif isinstance(expr, A.Index):
+            check_expr(expr.target, inited)
+            check_expr(expr.index, inited)
+        elif isinstance(expr, A.Member):
+            check_expr(expr.target, inited)
+        elif isinstance(expr, A.SumList):
+            check_expr(expr.target, inited)
+        elif isinstance(expr, A.Call):
+            for arg in expr.args:
+                check_expr(arg, inited)
+        elif isinstance(expr, A.ListLit):
+            for it in expr.items:
+                check_expr(it, inited)
+        elif isinstance(expr, A.DictLit):
+            for k, v in expr.pairs:
+                check_expr(k, inited)
+                check_expr(v, inited)
+
+    def check_stmts(stmts: List[object], inited: Set[str]) -> Tuple[Set[str], bool]:
+        cur = set(inited)
+        for node in stmts:
+            if isinstance(node, A.Assign):
+                if node.op != "=" and node.name not in cur and node.name not in BUILTIN_VARS:
+                    raise SemanticError(
+                        f"Variabel '{node.name}' dipakai dengan '{node.op}' sebelum diinisialisasi.",
+                        getattr(node, "line", 1) or 1,
+                        getattr(node, "col", 1) or 1,
+                        code="E0004",
+                    )
+                check_expr(node.value, cur)
+                cur.add(node.name)
+            elif isinstance(node, A.IndexAssign):
+                check_expr(node.target, cur)
+                check_expr(node.index, cur)
+                check_expr(node.value, cur)
+            elif isinstance(node, A.Append):
+                check_expr(node.target, cur)
+                check_expr(node.value, cur)
+            elif isinstance(node, A.Print):
+                for a in node.args:
+                    check_expr(a, cur)
+            elif isinstance(node, A.Save):
+                check_expr(node.path, cur)
+                check_expr(node.value, cur)
+            elif isinstance(node, A.Exec):
+                check_expr(node.cmd, cur)
+            elif isinstance(node, A.ExprStmt):
+                check_expr(node.expr, cur)
+            elif isinstance(node, A.Return):
+                check_expr(node.value, cur)
+                return cur, True
+            elif isinstance(node, (A.Break, A.Continue)):
+                return cur, True
+            elif isinstance(node, A.If):
+                check_expr(node.cond, cur)
+                branch_outs: List[Set[str]] = []
+                b_out, b_term = check_stmts(node.body, cur)
+                if not b_term:
+                    branch_outs.append(b_out)
+                for ec, eb in node.elifs:
+                    check_expr(ec, cur)
+                    eo, et = check_stmts(eb, cur)
+                    if not et:
+                        branch_outs.append(eo)
+                if node.else_body:
+                    eo, et = check_stmts(node.else_body, cur)
+                    if not et:
+                        branch_outs.append(eo)
+                else:
+                    branch_outs.append(set(cur))
+                if not branch_outs:
+                    return cur, True
+                merged = set(branch_outs[0])
+                for s in branch_outs[1:]:
+                    merged &= s
+                cur = merged
+            elif isinstance(node, A.While):
+                check_expr(node.cond, cur)
+                check_stmts(node.body, cur)
+            elif isinstance(node, A.Repeat):
+                check_expr(node.count, cur)
+                check_stmts(node.body, cur)
+            elif isinstance(node, A.ForEach):
+                check_expr(node.iterable, cur)
+                check_stmts(node.body, cur | {node.var})
+            elif isinstance(node, A.TryCatch):
+                t_out, t_term = check_stmts(node.try_body, cur)
+                c_init = set(cur)
+                if node.err_var:
+                    c_init.add(node.err_var)
+                c_out, c_term = check_stmts(node.catch_body, c_init)
+                outs: List[Set[str]] = []
+                if not t_term:
+                    outs.append(t_out)
+                if not c_term:
+                    outs.append(c_out)
+                if not outs:
+                    return cur, True
+                merged = set(outs[0])
+                for s in outs[1:]:
+                    merged &= s
+                cur = merged
+        return cur, False
+
+    check_stmts(main_stmts, set())
+    for fn in func_nodes:
+        check_stmts(fn.body, set(fn.params))
 
 
 def analyze(program: A.Program) -> TypeInfo:
@@ -674,4 +802,5 @@ def analyze(program: A.Program) -> TypeInfo:
         if sig.has_return and sig.ret_type == "long" and any(sig.param_types[p] == "double" for p in sig.params):
             sig.ret_type = "double"
 
+    _check_definite_init(main_stmts, func_nodes)
     return info

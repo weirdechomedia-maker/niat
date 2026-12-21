@@ -30,7 +30,7 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         elif isinstance(err, ParseError):
             err_code = "E0002"
         else:
-            err_code = "E0003"
+            err_code = getattr(err, "code", "E0003")
         print(
             format_diagnostic(
                 file_path=file_nt,
