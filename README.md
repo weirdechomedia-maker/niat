@@ -5,6 +5,7 @@
 **Live Playground:** [https://weirdechomedia-maker.github.io/niat/](https://weirdechomedia-maker.github.io/niat/)  
 **Bandingkan Bahasa:** [https://weirdechomedia-maker.github.io/niat/compare.html](https://weirdechomedia-maker.github.io/niat/compare.html)
 **Demo Game WASM (NIAT ASTRO):** [https://weirdechomedia-maker.github.io/niat/astro.html](https://weirdechomedia-maker.github.io/niat/astro.html) *(0-import freestanding WASM, ~33 KB)*
+**Demo Visual Race (NIAT vs JS):** [https://weirdechomedia-maker.github.io/niat/race.html](https://weirdechomedia-maker.github.io/niat/race.html) *(N-Body WASM 5.3 KB, 0-import, Fair JIT Benchmark)*
 
 **Niat** adalah bahasa pemrograman ringan **Bilingual (Bahasa Indonesia & English)** dengan *interpreter* Python, *transpiler/compiler* native via **C (`gcc -O3 -march=native -flto -s`)** (~**66 KB**), serta *compiler* **WebAssembly freestanding (`--wasm`)** tanpa `libc`/POSIX (0 import).
 

@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NIAT vs JS — Visual Race (N-Body Gravity WASM)</title>
+<style>
+  :root {
+    --bg: #090d16; --card: #111827; --bd: #1f2937;
+    --tx: #e5e7eb; --mu: #9ca3af;
+    --js: #38bdf8; --niat: #f59e0b; --ok: #10b981;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--tx);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    padding: 14px; line-height: 1.4;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 10px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.2rem; letter-spacing: 0.3px; }
+  .badge {
+    display: inline-block; padding: 3px 9px; border-radius: 999px;
+    font-size: 0.78rem; background: #1e293b; color: var(--mu); border: 1px solid var(--bd);
+  }
+  .badge.win { background: rgba(16,185,129,0.16); color: #34d399; border-color: rgba(16,185,129,0.4); font-weight: 600; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    background: var(--card); border: 1px solid var(--bd);
+    padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-size: 0.86rem;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: var(--niat); width: 120px; }
+  select, button {
+    background: #1f2937; color: var(--tx); border: 1px solid #374151;
+    padding: 6px 10px; border-radius: 7px; cursor: pointer; font-size: 0.83rem;
+  }
+  button:hover, select:hover { background: #374151; }
+  button:disabled { opacity: 0.55; cursor: wait; }
+  button.primary { background: #b45309; border-color: #d97706; color: #fff; font-weight: 600; }
+  button.primary:hover { background: #d97706; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--card); border: 1px solid var(--bd);
+    border-radius: 12px; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .panel-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 12px; border-bottom: 1px solid var(--bd); font-size: 0.88rem; gap: 8px;
+  }
+  .tag-js { color: var(--js); font-weight: 700; }
+  .tag-niat { color: var(--niat); font-weight: 700; }
+  .stats {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 6px; padding: 8px 12px; background: #0d1320; font-size: 0.8rem;
+    border-bottom: 1px solid var(--bd);
+  }
+  .stat-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.95rem; font-weight: 700; }
+  .stat-lbl { color: var(--mu); font-size: 0.72rem; }
+  canvas {
+    width: 100%; height: 340px; display: block; background: #050811;
+    touch-action: none; cursor: crosshair;
+  }
+  .bench-box {
+    margin-top: 12px; background: var(--card); border: 1px solid var(--bd);
+    border-radius: 10px; padding: 12px; font-size: 0.85rem;
+  }
+  .bench-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .bar-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .bar-lbl { width: 88px; font-size: 0.8rem; color: var(--mu); }
+  .bar-track { flex: 1; height: 12px; background: #1f2937; border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; transition: width 0.2s; }
+  .hint { color: var(--mu); font-size: 0.78rem; margin-top: 8px; }
+  pre {
+    margin-top: 8px; background: #050811; border: 1px solid var(--bd);
+    padding: 10px; border-radius: 8px; font-size: 0.78rem; color: #d1d5db;
+    white-space: pre-wrap; word-break: break-word; line-height: 1.45;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>NIAT vs JavaScript — Visual Race</h1>
+      <span class="badge" id="wasmMeta">Memuat niat_race.wasm...</span>
+    </div>
+    <span class="badge win" id="ratioBadge">Mengukur rasio...</span>
+  </header>
+
+  <div class="controls">
+    <div class="ctrl-group">
+      <label for="nSlider">Partikel: <b id="nVal">500</b></label>
+      <input id="nSlider" type="range" min="150" max="1100" step="50" value="500" />
+    </div>
+    <div class="ctrl-group">
+      <label for="gSlider">Gravitasi: <b id="gVal">18</b></label>
+      <input id="gSlider" type="range" min="5" max="60" step="1" value="18" />
+    </div>
+    <div class="ctrl-group">
+      <label for="mathMode">Math:</label>
+      <select id="mathMode">
+        <option value="sqrt" selected>sqrt(dx²+dy²) — Fair JIT</option>
+        <option value="hypot">hypot(dx,dy) — IEEE-754</option>
+      </select>
+    </div>
+    <div class="ctrl-group">
+      <label for="burstFrames">Burst:</label>
+      <select id="burstFrames">
+        <option value="100">100 frame</option>
+        <option value="300" selected>300 frame</option>
+        <option value="500">500 frame</option>
+      </select>
+    </div>
+    <button id="btnReset">Reset</button>
+    <button id="btnPause">Pause</button>
+    <button id="btnBench" class="primary">Rigorous Bench (Warmup + 5x Median)</button>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="tag-js">KIRI: JavaScript (Float64Array)</span>
+        <span class="badge">Engine Browser JIT</span>
+      </div>
+      <div class="stats">
+        <div><div class="stat-lbl">COMPUTE</div><div class="stat-val" id="jsMs">0.00 ms</div></div>
+        <div><div class="stat-lbl">EST. MAX FPS</div><div class="stat-val" id="jsFps">0</div></div>
+        <div><div class="stat-lbl">PAIRS / FRAME</div><div class="stat-val" id="jsPairs">0</div></div>
+      </div>
+      <canvas id="cvJs" width="520" height="340"></canvas>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <span class="tag-niat">KANAN: NIAT (.nt → .wasm)</span>
+        <span class="badge">0-Import Freestanding</span>
+      </div>
+      <div class="stats">
+        <div><div class="stat-lbl">COMPUTE</div><div class="stat-val" id="ntMs">0.00 ms</div></div>
+        <div><div class="stat-lbl">EST. MAX FPS</div><div class="stat-val" id="ntFps">0</div></div>
+        <div><div class="stat-lbl">PAIRS / FRAME</div><div class="stat-val" id="ntPairs">0</div></div>
+      </div>
+      <canvas id="cvNiat" width="520" height="340"></canvas>
+    </div>
+  </div>
+
+  <div class="bench-box">
+    <div class="bench-head">
+      <b>Perbandingan Waktu Komputasi Murni per Frame</b>
+      <button id="btnCopy">Copy Laporan</button>
+    </div>
+    <div class="bar-row">
+      <span class="bar-lbl">JavaScript</span>
+      <div class="bar-track"><div class="bar-fill" id="barJs" style="width:50%;background:var(--js)"></div></div>
+    </div>
+    <div class="bar-row">
+      <span class="bar-lbl">NIAT WASM</span>
+      <div class="bar-track"><div class="bar-fill" id="barNiat" style="width:50%;background:var(--niat)"></div></div>
+    </div>
+    <div class="hint">Tips: Pilih <b>sqrt(dx²+dy²)</b> untuk adu fair melawan jalur tercepat V8 JIT, atau <b>hypot(dx,dy)</b> untuk uji fungsi math IEEE-754.</div>
+    <pre id="benchOut">Klik "Rigorous Bench (Warmup + 5x Median)" untuk pengujian 5 ronde bergantian (anti-bias panas HP) lengkap dengan cek parity dan info perangkat.</pre>
+  </div>
+</div>
+
+<script>
+const W = 520, H = 340, LEN = 6016;
+const cvJs = document.getElementById("cvJs"), ctxJs = cvJs.getContext("2d");
+const cvNiat = document.getElementById("cvNiat"), ctxNiat = cvNiat.getContext("2d");
+
+let E = null, wasmPtr = 0, wasmBytesLen = 0, wasmImportsLen = 0;
+let jsState = new Float64Array(LEN);
+let particleCount = 500, gravity = 18.0, paused = false, mathMode = "sqrt";
+let jsAvg = 0, ntAvg = 0, seedBase = 424242;
+
+function jsRand(st) {
+  let s = st[3] * 16807.0;
+  const q = Math.trunc(s / 2147483647.0);
+  s = s - q * 2147483647.0;
+  if (s < 1.0) s = 12345.0;
+  st[3] = s;
+  return s / 2147483647.0;
+}
+
+function jsInit(st, w, h, nIn, seed) {
+  let n = Math.trunc(nIn);
+  if (n < 10) n = 10;
+  if (n > 1500) n = 1500;
+  st[0] = w; st[1] = h; st[2] = n; st[3] = seed; st[4] = gravity;
+  st[5] = 0; st[6] = w * 0.5; st[7] = h * 0.5; st[8] = 0; st[9] = 0;
+  const cx = w * 0.5, cy = h * 0.5;
+  const maxR = (h < w ? h : w) * 0.40;
+  for (let i = 0; i < n; i++) {
+    const ang = jsRand(st) * 6.283185307179586;
+    const rad = (0.12 + jsRand(st) * 0.88) * maxR;
+    const swirl = 22.0 + (rad / maxR) * 38.0;
+    const idx = 16 + i * 4;
+    st[idx] = cx + Math.cos(ang) * rad;
+    st[idx + 1] = cy + Math.sin(ang) * rad;
+    st[idx + 2] = -Math.sin(ang) * swirl;
+    st[idx + 3] = Math.cos(ang) * swirl;
+  }
+}
+
+function jsStepHypot(st, dt) {
+  const w = st[0], h = st[1], n = Math.trunc(st[2]), grav = st[4];
+  const attrOn = st[5], attrX = st[6], attrY = st[7];
+  let pairs = 0;
+  for (let i = 0; i < n; i++) {
+    const ib = 16 + i * 4;
+    const xi = st[ib], yi = st[ib + 1];
+    let ax = 0, ay = 0;
+    for (let j = i + 1; j < n; j++) {
+      const jb = 16 + j * 4;
+      const dx = st[jb] - xi, dy = st[jb + 1] - yi;
+      const dist = Math.hypot(dx, dy) + 10.0;
+      const inv = grav / (dist * dist * dist);
+      const fx = dx * inv, fy = dy * inv;
+      ax += fx; ay += fy;
+      st[jb + 2] -= fx * dt; st[jb + 3] -= fy * dt;
+      pairs++;
+    }
+    if (attrOn > 0.5) {
+      const adx = attrX - xi, ady = attrY - yi;
+      const adist = Math.hypot(adx, ady) + 18.0;
+      const af = (grav * 95.0) / (adist * adist);
+      ax += (adx / adist) * af; ay += (ady / adist) * af;
+    }
+    st[ib + 2] += ax * dt; st[ib + 3] += ay * dt;
+  }
+  let maxSpd = 0;
+  for (let k = 0; k < n; k++) {
+    const kb = 16 + k * 4;
+    let vx = st[kb + 2] * 0.9992, vy = st[kb + 3] * 0.9992;
+    let x = st[kb] + vx * dt, y = st[kb + 1] + vy * dt;
+    if (x < 2) { x = 2; vx = -vx * 0.75; }
+    if (x > w - 2) { x = w - 2; vx = -vx * 0.75; }
+    if (y < 2) { y = 2; vy = -vy * 0.75; }
+    if (y > h - 2) { y = h - 2; vy = -vy * 0.75; }
+    st[kb] = x; st[kb + 1] = y; st[kb + 2] = vx; st[kb + 3] = vy;
+    const spd = Math.hypot(vx, vy);
+    if (spd > maxSpd) maxSpd = spd;
+  }
+  st[8] = pairs; st[9] = maxSpd;
+  return pairs;
+}
+
+function jsStepSqrt(st, dt) {
+  const w = st[0], h = st[1], n = Math.trunc(st[2]), grav = st[4];
+  const attrOn = st[5], attrX = st[6], attrY = st[7];
+  let pairs = 0;
+  for (let i = 0; i < n; i++) {
+    const ib = 16 + i * 4;
+    const xi = st[ib], yi = st[ib + 1];
+    let ax = 0, ay = 0;
+    for (let j = i + 1; j < n; j++) {
+      const jb = 16 + j * 4;
+      const dx = st[jb] - xi, dy = st[jb + 1] - yi;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 10.0;
+      const inv = grav / (dist * dist * dist);
+      const fx = dx * inv, fy = dy * inv;
+      ax += fx; ay += fy;
+      st[jb + 2] -= fx * dt; st[jb + 3] -= fy * dt;
+      pairs++;
+    }
+    if (attrOn > 0.5) {
+      const adx = attrX - xi, ady = attrY - yi;
+      const adist = Math.sqrt(adx * adx + ady * ady) + 18.0;
+      const af = (grav * 95.0) / (adist * adist);
+      ax += (adx / adist) * af; ay += (ady / adist) * af;
+    }
+    st[ib + 2] += ax * dt; st[ib + 3] += ay * dt;
+  }
+  let maxSpd = 0;
+  for (let k = 0; k < n; k++) {
+    const kb = 16 + k * 4;
+    let vx = st[kb + 2] * 0.9992, vy = st[kb + 3] * 0.9992;
+    let x = st[kb] + vx * dt, y = st[kb + 1] + vy * dt;
+    if (x < 2) { x = 2; vx = -vx * 0.75; }
+    if (x > w - 2) { x = w - 2; vx = -vx * 0.75; }
+    if (y < 2) { y = 2; vy = -vy * 0.75; }
+    if (y > h - 2) { y = h - 2; vy = -vy * 0.75; }
+    st[kb] = x; st[kb + 1] = y; st[kb + 2] = vx; st[kb + 3] = vy;
+    const spd = Math.sqrt(vx * vx + vy * vy);
+    if (spd > maxSpd) maxSpd = spd;
+  }
+  st[8] = pairs; st[9] = maxSpd;
+  return pairs;
+}
+
+function drawCanvas(ctx, st, colorMain) {
+  ctx.fillStyle = "rgba(5, 8, 17, 0.28)";
+  ctx.fillRect(0, 0, W, H);
+  const n = Math.trunc(st[2]);
+  ctx.fillStyle = colorMain;
+  for (let i = 0; i < n; i++) {
+    const b = 16 + i * 4;
+    ctx.fillRect(st[b] - 1, st[b + 1] - 1, 2.2, 2.2);
+  }
+  if (st[5] > 0.5) {
+    ctx.strokeStyle = "#f43f5e"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(st[6], st[7], 14, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+function resetBoth() {
+  seedBase = (seedBase + 1337) % 900000 + 1000;
+  jsInit(jsState, W, H, particleCount, seedBase);
+  jsState[4] = gravity;
+  if (E) {
+    E.race_init(wasmPtr, W, H, particleCount, seedBase);
+    new Float64Array(E.memory.buffer, wasmPtr, LEN)[4] = gravity;
+  }
+  ctxJs.fillStyle = "#050811"; ctxJs.fillRect(0, 0, W, H);
+  ctxNiat.fillStyle = "#050811"; ctxNiat.fillRect(0, 0, W, H);
+  jsAvg = 0; ntAvg = 0;
+}
+
+function setAttractor(on, cx, cy) {
+  jsState[5] = on ? 1 : 0; jsState[6] = cx; jsState[7] = cy;
+  if (E) {
+    const wst = new Float64Array(E.memory.buffer, wasmPtr, LEN);
+    wst[5] = on ? 1 : 0; wst[6] = cx; wst[7] = cy;
+  }
+}
+
+function bindPointer(cv) {
+  const getPos = (ev) => {
+    const r = cv.getBoundingClientRect();
+    return [(ev.clientX - r.left) * (W / r.width), (ev.clientY - r.top) * (H / r.height)];
+  };
+  let down = false;
+  cv.addEventListener("pointerdown", (e) => { down = true; cv.setPointerCapture(e.pointerId); const [x,y] = getPos(e); setAttractor(true, x, y); });
+  cv.addEventListener("pointermove", (e) => { if (!down) return; const [x,y] = getPos(e); setAttractor(true, x, y); });
+  const up = () => { down = false; setAttractor(false, 0, 0); };
+  cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+}
+bindPointer(cvJs); bindPointer(cvNiat);
+
+document.getElementById("nSlider").oninput = (e) => {
+  particleCount = Number(e.target.value);
+  document.getElementById("nVal").textContent = particleCount;
+  resetBoth();
+};
+document.getElementById("gSlider").oninput = (e) => {
+  gravity = Number(e.target.value);
+  document.getElementById("gVal").textContent = gravity;
+  jsState[4] = gravity;
+  if (E) new Float64Array(E.memory.buffer, wasmPtr, LEN)[4] = gravity;
+};
+document.getElementById("mathMode").onchange = (e) => { mathMode = e.target.value; jsAvg = 0; ntAvg = 0; };
+document.getElementById("btnReset").onclick = resetBoth;
+document.getElementById("btnPause").onclick = (e) => { paused = !paused; e.target.textContent = paused ? "Resume" : "Pause"; };
+
+const median = (arr) => {
+  const s = [...arr].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+const checksum = (st, n) => {
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += st[16 + i * 4] + st[16 + i * 4 + 1];
+  return sum;
+};
+
+document.getElementById("btnCopy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById("benchOut").textContent);
+    const b = document.getElementById("btnCopy");
+    b.textContent = "Tersalin!";
+    setTimeout(() => b.textContent = "Copy Laporan", 1500);
+  } catch (_) {}
+};
+
+document.getElementById("btnBench").onclick = async () => {
+  if (!E) return;
+  const btn = document.getElementById("btnBench");
+  const out = document.getElementById("benchOut");
+  const wasPaused = paused;
+  paused = true;
+  btn.disabled = true;
+
+  const frames = Number(document.getElementById("burstFrames").value);
+  const warmup = 30;
+  const rounds = 5;
+  const jsFn = mathMode === "sqrt" ? jsStepSqrt : jsStepHypot;
+  const ntFn = mathMode === "sqrt" ? E.race_step_sqrt : E.race_step;
+
+  const tmpJs = new Float64Array(LEN);
+  const tmpPtr = E.alloc_f64(LEN);
+  const tick = () => new Promise(r => setTimeout(r, 30));
+
+  out.textContent = `Warmup JIT & WASM (${warmup} frame)...`;
+  await tick();
+  jsInit(tmpJs, W, H, particleCount, 7777);
+  E.race_init(tmpPtr, W, H, particleCount, 7777);
+  for (let i = 0; i < warmup; i++) { jsFn(tmpJs, 0.016); ntFn(tmpPtr, 0.016); }
+
+  // Cek 1-Frame Parity dari kondisi awal yang sama persis
+  jsInit(tmpJs, W, H, particleCount, 7777);
+  E.race_init(tmpPtr, W, H, particleCount, 7777);
+  jsFn(tmpJs, 0.016);
+  ntFn(tmpPtr, 0.016);
+  const wst1 = new Float64Array(E.memory.buffer, tmpPtr, LEN);
+  const diff1 = Math.abs(checksum(tmpJs, particleCount) - checksum(wst1, particleCount));
+  const parityStatus = diff1 < 1e-6 ? "cocok (presisi f64)" : (diff1 < 1e-2 ? "mendekati (beda rounding f64)" : "divergen");
+
+  const jsTimes = [], ntTimes = [], ratios = [];
+
+  for (let r = 0; r < rounds; r++) {
+    out.textContent = `Menjalankan ronde ${r + 1}/${rounds} (${frames} frame × ${particleCount} partikel, mode ${mathMode})...`;
+    await tick();
+
+    const runJs = () => {
+      jsInit(tmpJs, W, H, particleCount, 7777);
+      const t0 = performance.now();
+      for (let i = 0; i < frames; i++) jsFn(tmpJs, 0.016);
+      return performance.now() - t0;
+    };
+    const runNt = () => {
+      E.race_init(tmpPtr, W, H, particleCount, 7777);
+      const t0 = performance.now();
+      for (let i = 0; i < frames; i++) ntFn(tmpPtr, 0.016);
+      return performance.now() - t0;
+    };
+
+    let tJs, tNt;
+    if (r % 2 === 0) { tJs = runJs(); tNt = runNt(); }
+    else { tNt = runNt(); tJs = runJs(); }
+    jsTimes.push(tJs); ntTimes.push(tNt); ratios.push(tJs / tNt);
+  }
+
+  E.free_f64(tmpPtr, LEN);
+
+  const jsMed = median(jsTimes), ntMed = median(ntTimes), ratio = median(ratios);
+  const jsSpread = Math.max(...jsTimes) / Math.max(0.01, Math.min(...jsTimes));
+  const ntSpread = Math.max(...ntTimes) / Math.max(0.01, Math.min(...ntTimes));
+  const throttled = jsSpread > 1.5 || ntSpread > 1.5;
+
+  const pairsPerFrame = particleCount * (particleCount - 1) / 2;
+  const verdict = ratio >= 1
+    ? `NIAT WASM ${ratio.toFixed(2)}x lebih cepat (paired median)`
+    : `JS JIT ${(1 / ratio).toFixed(2)}x lebih cepat (paired median)`;
+
+  out.textContent =
+    `=== NIAT vs JS Rigorous Benchmark ===\n` +
+    `• Konfig   : ${particleCount} partikel (${pairsPerFrame.toLocaleString("id-ID")} pairs/f) | ${frames} frame/ronde | ${rounds}x interleaved + ${warmup}f warmup\n` +
+    `• Math     : ${mathMode === "sqrt" ? "sqrt(dx*dx + dy*dy) [Fair JIT]" : "hypot(dx, dy) [IEEE-754]"}\n` +
+    `• Binary   : niat_race.wasm (${(wasmBytesLen/1024).toFixed(1)} KB, ${wasmImportsLen} imports)\n` +
+    `• JS JIT   : Median ${jsMed.toFixed(1)} ms (${(jsMed/frames).toFixed(2)} ms/f) | ronde: [${jsTimes.map(v=>v.toFixed(0)).join(", ")}] ms\n` +
+    `• NIAT WASM: Median ${ntMed.toFixed(1)} ms (${(ntMed/frames).toFixed(2)} ms/f) | ronde: [${ntTimes.map(v=>v.toFixed(0)).join(", ")}] ms\n` +
+    `• Hasil    : ${verdict}${throttled ? "  [⚠ Terdeteksi thermal throttling — ulangi saat perangkat dingin / kurangi frame]" : ""}\n` +
+    `• Parity   : Δ checksum 1-frame = ${diff1.toExponential(2)} (${parityStatus})\n` +
+    `• Perangkat: ${navigator.userAgent} (${navigator.hardwareConcurrency || "?"} threads)`;
+
+  btn.disabled = false;
+  paused = wasPaused;
+};
+
+function loop() {
+  if (!paused && E) {
+    const jsFn = mathMode === "sqrt" ? jsStepSqrt : jsStepHypot;
+    const ntFn = mathMode === "sqrt" ? E.race_step_sqrt : E.race_step;
+
+    const t0 = performance.now();
+    jsFn(jsState, 0.016);
+    const dJs = performance.now() - t0;
+
+    const t1 = performance.now();
+    ntFn(wasmPtr, 0.016);
+    const dNt = performance.now() - t1;
+
+    jsAvg = jsAvg ? jsAvg * 0.9 + dJs * 0.1 : dJs;
+    ntAvg = ntAvg ? ntAvg * 0.9 + dNt * 0.1 : dNt;
+
+    const wst = new Float64Array(E.memory.buffer, wasmPtr, LEN);
+    drawCanvas(ctxJs, jsState, "#38bdf8");
+    drawCanvas(ctxNiat, wst, "#fbbf24");
+
+    document.getElementById("jsMs").textContent = jsAvg.toFixed(2) + " ms";
+    document.getElementById("ntMs").textContent = ntAvg.toFixed(2) + " ms";
+    document.getElementById("jsFps").textContent = Math.min(9999, Math.round(1000 / Math.max(0.05, jsAvg)));
+    document.getElementById("ntFps").textContent = Math.min(9999, Math.round(1000 / Math.max(0.05, ntAvg)));
+    document.getElementById("jsPairs").textContent = Math.round(jsState[8]).toLocaleString("id-ID");
+    document.getElementById("ntPairs").textContent = Math.round(wst[8]).toLocaleString("id-ID");
+
+    const maxMs = Math.max(jsAvg, ntAvg, 0.1);
+    document.getElementById("barJs").style.width = (jsAvg / maxMs * 100).toFixed(1) + "%";
+    document.getElementById("barNiat").style.width = (ntAvg / maxMs * 100).toFixed(1) + "%";
+
+    const ratio = jsAvg / Math.max(0.01, ntAvg);
+    document.getElementById("ratioBadge").textContent =
+      ratio >= 1 ? `NIAT WASM ${ratio.toFixed(2)}x lebih cepat` : `JS ${(1/ratio).toFixed(2)}x lebih cepat`;
+  }
+  requestAnimationFrame(loop);
+}
+
+(async () => {
+  const resp = await fetch("niat_race.wasm?v=" + Date.now());
+  const bytes = await resp.arrayBuffer();
+  wasmBytesLen = bytes.byteLength;
+  const mod = await WebAssembly.compile(bytes);
+  const imports = WebAssembly.Module.imports(mod);
+  wasmImportsLen = imports.length;
+  const inst = await WebAssembly.instantiate(mod, {});
+  E = inst.exports;
+  wasmPtr = E.alloc_f64(LEN);
+  document.getElementById("wasmMeta").textContent =
+    `niat_race.wasm • ${(wasmBytesLen / 1024).toFixed(1)} KB • ${wasmImportsLen} imports`;
+  resetBoth();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

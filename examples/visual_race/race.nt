@@ -1,0 +1,270 @@
+# NIAT vs JS Visual Race — N-Body Gravity Simulation (Freestanding WASM)
+# Buffer layout (6016 doubles = 48.1 KB):
+#   0..15 : header
+#           0:w 1:h 2:n 3:rng 4:grav 5:attr_on 6:attr_x 7:attr_y 8:pairs 9:max_spd
+#   16..6015 : 1500 particles x 4 [x, y, vx, vy]
+
+tugas race_state_len()
+    kembali 6016
+selesai
+
+tugas race_max_particles()
+    kembali 1500
+selesai
+
+tugas _rand(st)
+    s = st[3] * 16807.0
+    q = int_of(s / 2147483647.0)
+    s = s - q * 2147483647.0
+    jika s < 1.0
+        s = 12345.0
+    selesai
+    st[3] = s
+    kembali s / 2147483647.0
+selesai
+
+tugas race_init(st, w, h, n_in, seed)
+    n = int_of(n_in)
+    jika n < 10
+        n = 10
+    selesai
+    jika n > 1500
+        n = 1500
+    selesai
+
+    st[0] = w
+    st[1] = h
+    st[2] = n * 1.0
+    st[3] = seed
+    st[4] = 18.0
+    st[5] = 0.0
+    st[6] = w * 0.5
+    st[7] = h * 0.5
+    st[8] = 0.0
+    st[9] = 0.0
+
+    cx = w * 0.5
+    cy = h * 0.5
+    max_r = w * 0.40
+    jika h < w
+        max_r = h * 0.40
+    selesai
+
+    i = 0
+    selama i < n
+        ang = _rand(st) * 6.283185307179586
+        rad = (0.12 + _rand(st) * 0.88) * max_r
+        px = cx + cos(ang) * rad
+        py = cy + sin(ang) * rad
+
+        # Kecepatan orbit tangensial biar langsung berputar seperti galaksi
+        swirl = 22.0 + (rad / max_r) * 38.0
+        vx = (0.0 - sin(ang)) * swirl
+        vy = cos(ang) * swirl
+
+        idx = 16 + i * 4
+        st[idx] = px
+        st[idx + 1] = py
+        st[idx + 2] = vx
+        st[idx + 3] = vy
+        i = i + 1
+    selesai
+    kembali n
+selesai
+
+tugas race_step(st, dt)
+    w = st[0]
+    h = st[1]
+    n = int_of(st[2])
+    grav = st[4]
+    attr_on = st[5]
+    attr_x = st[6]
+    attr_y = st[7]
+
+    pairs = 0.0
+    i = 0
+    selama i < n
+        ib = 16 + i * 4
+        xi = st[ib]
+        yi = st[ib + 1]
+        ax = 0.0
+        ay = 0.0
+
+        # Interaksi gravitasi N-Body O(N^2) pakai hypot() freestanding
+        j = i + 1
+        selama j < n
+            jb = 16 + j * 4
+            dx = st[jb] - xi
+            dy = st[jb + 1] - yi
+            dist = hypot(dx, dy) + 10.0
+            inv = grav / (dist * dist * dist)
+            fx = dx * inv
+            fy = dy * inv
+
+            ax = ax + fx
+            ay = ay + fy
+            st[jb + 2] = st[jb + 2] - fx * dt
+            st[jb + 3] = st[jb + 3] - fy * dt
+            pairs = pairs + 1.0
+            j = j + 1
+        selesai
+
+        # Tarikan Black Hole kalau user sentuh/drag kanvas
+        jika attr_on > 0.5
+            adx = attr_x - xi
+            ady = attr_y - yi
+            adist = hypot(adx, ady) + 18.0
+            af = (grav * 95.0) / (adist * adist)
+            ax = ax + (adx / adist) * af
+            ay = ay + (ady / adist) * af
+        selesai
+
+        st[ib + 2] = st[ib + 2] + ax * dt
+        st[ib + 3] = st[ib + 3] + ay * dt
+        i = i + 1
+    selesai
+
+    # Integrasi posisi + pantulan dinding + telemetri max speed
+    max_spd = 0.0
+    k = 0
+    selama k < n
+        kb = 16 + k * 4
+        vx = st[kb + 2] * 0.9992
+        vy = st[kb + 3] * 0.9992
+        x = st[kb] + vx * dt
+        y = st[kb + 1] + vy * dt
+
+        jika x < 2.0
+            x = 2.0
+            vx = (0.0 - vx) * 0.75
+        selesai
+        jika x > w - 2.0
+            x = w - 2.0
+            vx = (0.0 - vx) * 0.75
+        selesai
+        jika y < 2.0
+            y = 2.0
+            vy = (0.0 - vy) * 0.75
+        selesai
+        jika y > h - 2.0
+            y = h - 2.0
+            vy = (0.0 - vy) * 0.75
+        selesai
+
+        st[kb] = x
+        st[kb + 1] = y
+        st[kb + 2] = vx
+        st[kb + 3] = vy
+
+        spd = hypot(vx, vy)
+        jika spd > max_spd
+            max_spd = spd
+        selesai
+        k = k + 1
+    selesai
+
+    st[8] = pairs
+    st[9] = max_spd
+    kembali pairs
+selesai
+
+tugas race_step_sqrt(st, dt)
+    w = st[0]
+    h = st[1]
+    n = int_of(st[2])
+    grav = st[4]
+    attr_on = st[5]
+    attr_x = st[6]
+    attr_y = st[7]
+
+    pairs = 0.0
+    i = 0
+    selama i < n
+        ib = 16 + i * 4
+        xi = st[ib]
+        yi = st[ib + 1]
+        ax = 0.0
+        ay = 0.0
+
+        j = i + 1
+        selama j < n
+            jb = 16 + j * 4
+            dx = st[jb] - xi
+            dy = st[jb + 1] - yi
+            dist = sqrt(dx * dx + dy * dy) + 10.0
+            inv = grav / (dist * dist * dist)
+            fx = dx * inv
+            fy = dy * inv
+
+            ax = ax + fx
+            ay = ay + fy
+            st[jb + 2] = st[jb + 2] - fx * dt
+            st[jb + 3] = st[jb + 3] - fy * dt
+            pairs = pairs + 1.0
+            j = j + 1
+        selesai
+
+        jika attr_on > 0.5
+            adx = attr_x - xi
+            ady = attr_y - yi
+            adist = sqrt(adx * adx + ady * ady) + 18.0
+            af = (grav * 95.0) / (adist * adist)
+            ax = ax + (adx / adist) * af
+            ay = ay + (ady / adist) * af
+        selesai
+
+        st[ib + 2] = st[ib + 2] + ax * dt
+        st[ib + 3] = st[ib + 3] + ay * dt
+        i = i + 1
+    selesai
+
+    max_spd = 0.0
+    k = 0
+    selama k < n
+        kb = 16 + k * 4
+        vx = st[kb + 2] * 0.9992
+        vy = st[kb + 3] * 0.9992
+        x = st[kb] + vx * dt
+        y = st[kb + 1] + vy * dt
+
+        jika x < 2.0
+            x = 2.0
+            vx = (0.0 - vx) * 0.75
+        selesai
+        jika x > w - 2.0
+            x = w - 2.0
+            vx = (0.0 - vx) * 0.75
+        selesai
+        jika y < 2.0
+            y = 2.0
+            vy = (0.0 - vy) * 0.75
+        selesai
+        jika y > h - 2.0
+            y = h - 2.0
+            vy = (0.0 - vy) * 0.75
+        selesai
+
+        st[kb] = x
+        st[kb + 1] = y
+        st[kb + 2] = vx
+        st[kb + 3] = vy
+
+        spd = sqrt(vx * vx + vy * vy)
+        jika spd > max_spd
+            max_spd = spd
+        selesai
+        k = k + 1
+    selesai
+
+    st[8] = pairs
+    st[9] = max_spd
+    kembali pairs
+selesai
+
+# Type hints untuk compiler WASM (inferensi pointer double*)
+_st = []
+tambah 0.0 ke _st
+_rand(_st)
+race_init(_st, 520.0, 340.0, 450.0, 424242.0)
+race_step(_st, 0.016)
+race_step_sqrt(_st, 0.016)
