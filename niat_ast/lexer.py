@@ -128,6 +128,18 @@ def tokenize(source: str):
         if ch.isdigit():
             start_line, start_col = line, col
             start = i
+            if ch == "0" and i + 1 < n and src[i + 1] in ("x", "X"):
+                i += 2
+                col += 2
+                hex_start = i
+                while i < n and src[i] in "0123456789abcdefABCDEF":
+                    i += 1
+                    col += 1
+                if i == hex_start:
+                    errors.append(LexError("Literal heksadesimal tidak valid", start_line, start_col))
+                else:
+                    tokens.append(Token("INT", str(int(src[start:i], 16)), start_line, start_col))
+                continue
             while i < n and src[i].isdigit():
                 i += 1
                 col += 1

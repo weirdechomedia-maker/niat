@@ -1150,4 +1150,25 @@ def analyze(program: A.Program) -> TypeInfo:
 
     _check_definite_init(main_stmts, func_nodes)
     info.global_pure_borrows, info.func_pure_borrows = _check_hutang(main_stmts, func_nodes)
+    # Re-scan lokal setelah parameter 'unknown' dipromosikan (penting untuk fungsi ekspor WASM)
+    for _ in range(4):
+        changed2 = False
+        for fn in func_nodes:
+            sig = info.funcs[fn.name]
+            for p in sig.params:
+                if sig.param_types[p] != "unknown":
+                    sig.local_types[p] = sig.param_types[p]
+            if scan_stmts(
+                fn.body,
+                sig.local_types,
+                sig.local_init_types,
+                sig.promoted_vars,
+                sig.summed_lists,
+                sig,
+                set(sig.params),
+            ):
+                changed2 = True
+        if not changed2:
+            break
+
     return info

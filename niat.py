@@ -2298,6 +2298,9 @@ if __name__ == "__main__":
                     sys.exit(1)
                 out_path = sys.argv[i + 1]
                 i += 2
+            elif a.startswith("-"):
+                print(f"[Niat Error] Flag tidak dikenal: {a}")
+                sys.exit(1)
             else:
                 files.append(a)
                 i += 1
@@ -2368,6 +2371,13 @@ if __name__ == "__main__":
         print("  niat --version | -v | version                    (tampilkan versi)")
         print("  niat --help | -h | help                          (tampilkan bantuan)")
     elif len(sys.argv) >= 2:
+        if sys.argv[1].startswith("-"):
+            print(f"[Niat Error] Flag tidak dikenal: {sys.argv[1]}")
+            sys.exit(1)
+        for bad_flag in ("--wasm", "--build"):
+            if bad_flag in sys.argv[2:]:
+                print(f"[Niat Error] Flag '{bad_flag}' harus diletakkan sebelum nama file: niat {bad_flag} {sys.argv[1]}")
+                sys.exit(1)
         kode = proses_impor(sys.argv[1])
         jalankan_niat(kode, sys.argv[2:])
     else:
