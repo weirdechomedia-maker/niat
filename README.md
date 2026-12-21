@@ -2,10 +2,10 @@
 
 [![Niat CI](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml/badge.svg)](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml)
 
-**Live Playground:** [https://weirdechomedia-maker.github.io/niat/](https://weirdechomedia-maker.github.io/niat/)  
-**Bandingkan Bahasa:** [https://weirdechomedia-maker.github.io/niat/compare.html](https://weirdechomedia-maker.github.io/niat/compare.html)
-**Demo Game WASM (NIAT ASTRO):** [https://weirdechomedia-maker.github.io/niat/astro.html](https://weirdechomedia-maker.github.io/niat/astro.html) *(0-import freestanding WASM, ~33 KB)*
-**Demo Visual Race (NIAT vs JS):** [https://weirdechomedia-maker.github.io/niat/race.html](https://weirdechomedia-maker.github.io/niat/race.html) *(N-Body WASM 5.3 KB, 0-import, Fair JIT Benchmark)*
+- **Live Playground:** [https://weirdechomedia-maker.github.io/niat/](https://weirdechomedia-maker.github.io/niat/)
+- **Bandingkan Bahasa:** [https://weirdechomedia-maker.github.io/niat/compare.html](https://weirdechomedia-maker.github.io/niat/compare.html)
+- **Demo Game WASM (NIAT ASTRO):** [https://weirdechomedia-maker.github.io/niat/astro.html](https://weirdechomedia-maker.github.io/niat/astro.html) *(0-import freestanding WASM, ~33 KB)*
+- **Demo Visual Race (NIAT vs JS):** [https://weirdechomedia-maker.github.io/niat/race.html](https://weirdechomedia-maker.github.io/niat/race.html) *(N-Body WASM 5.3 KB, 0-import, Fair JIT Benchmark)*
 
 **Niat** adalah bahasa pemrograman ringan **Bilingual (Bahasa Indonesia & English)** dengan *interpreter* Python, *transpiler/compiler* native via **C (`gcc -O3 -march=native -flto -s`)** (~**66 KB**), serta *compiler* **WebAssembly freestanding (`--wasm`)** tanpa `libc`/POSIX (0 import).
 
@@ -171,6 +171,8 @@ Diukur menggunakan `python3 /opt/niat/tests/bench_dict.py` (waktu terbaik dari 3
 | Python (`dict`) | 84.91 ms | Interpreter |
 | Node.js (`Map`) | 108.11 ms | V8 runtime |
 
+> *Catatan: Selisih kecepatan `NiatDict` (5,62 ms) dibanding tabel hash C standar (16,73 ms) berasal dari optimasi struktur data hybrid array untuk kunci integer rapat, bukan keunggulan kecepatan bahasa secara umum.*
+
 #### 2. String Key Pendek (`d["k" + i] = i`, cek `d["k" + i] != ""`)
 
 | Bahasa / Implementasi | Waktu (ms) | Catatan |
@@ -218,7 +220,7 @@ Sejak pembaruan `v1.3.1`, Niat mendukung kompilasi ke **WebAssembly freestanding
 | **Uji netral** (`wasm_neutral_test.nt`) | **1.349 B (1,3 KB)** | `Imports: []`, `dot_prod(4) = 14`, `clamp_half(9) = 4` |
 | **Stress Test Alokator** (`5.000×` `alloc_f64`/`free_f64` + *coalescing*) | **1.190 B (1,2 KB)** | Memori stabil **131.072 B**, `Reuse mismatch: 0`, *coalescing* `true` (`66592`) |
 | **Akurasi Math Builtins** (vs `Math.*` JS) | **3.171 B (3,1 KB)** | `sin`/`cos`: `1.11e-16`, `atan2`: `4.44e-16`, `hypot`: `1.78e-15`, `sqrt`/`fabs`: `0.00e+0` |
-| **Benchmark Prima** (`N = 200.000`, median 5×) | **1.342 B (1,3 KB)** | `17.984` (cocok), **27,46 ms** vs JS V8 **30,94 ms** (**1,13× lebih cepat**) |
+| **Benchmark Prima** (`N = 200.000`, median 5×) | **1.342 B (1,3 KB)** | `17.984` (cocok), **27,46 ms** vs JS V8 **30,94 ms** (**1,13× lebih cepat** pada beban uji bilangan prima ini) |
 
 ---
 
