@@ -1,4 +1,4 @@
-# Niat Language (.nt) v1.4.0
+# Niat Language (.nt) v1.4.1
 
 [![Niat CI](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml/badge.svg)](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml)
 
@@ -10,6 +10,12 @@
 Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--build`, sementara engine regex **v1.2.4** tetap tersedia sebagai fallback lewat `--legacy`. Pada **v1.3.1**, format cetak bilangan pecahan (*float*) di runtime C dan *codegen* AST disamakan dengan gaya Python (`%.15g` + `.0`).
 
 ---
+
+## Yang Baru di v1.4.1
+- **Runtime & Memory Safety (`niat.py`):** Alokasi heap untuk `niat_concat_ss` & `niat_str_long` (anti-overwrite di loop), guard `NULL` pada `realloc`, serta sinkronisasi penyimpanan `NiatDict` dan nested call.
+- **HTTP Server Hardening (`codegen_c.py`):** Loop `niat_http_send_all` untuk mencegah partial `send()` dan pembatasan panjang header `snprintf`.
+- **WASM Freestanding Math:** Perbaikan `hypot()` (anti overflow/underflow, IEEE-754 `Inf`/`NaN`), `atan2()` (`±Inf`/`NaN`), bit-exact `fmod`, dan coalescing `arena_reset`.
+- **Regression Suite:** 37/37 test lolos otomatis di CI (`22` parity, `9` wasm, `2` diagnostics, `4` runtime).
 
 ## Yang Baru di v1.4.0
 
