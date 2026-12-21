@@ -195,12 +195,41 @@ def test_legacy_nested_and_no_silent_drop(tmp: str) -> None:
     print("PASS legacy_and_drop  | nested=13/13 | py_reject=ok | legacy_reject=ok")
 
 
+def test_string_concat_no_overwrite(tmp: str) -> None:
+    nt = os.path.join(tmp, "str_ring_reg.nt")
+    pathlib.Path(nt).write_text(
+        'a = "awal_"\nb = "0"\ns0 = a + b\n'
+        'c = "kedua_"\nd = "1"\ns1 = c + d\n'
+        'p = "timpa_"\nq = "x"\n'
+        'i = 0\n'
+        'selama i < 100\n'
+        '    tmp_s = p + q\n'
+        '    i = i + 1\n'
+        'selesai\n'
+        'tampil s0\ntampil s1\n',
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [sys.executable, NIAT, "--build", nt],
+        cwd=tmp,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    res = subprocess.run([os.path.join(tmp, "str_ring_reg")], check=True, capture_output=True, text=True)
+    got = res.stdout.strip().splitlines()
+    exp = ["awal_0", "kedua_1"]
+    if got != exp:
+        raise AssertionError(f"string concat overwrite regression: got={got} exp={exp}")
+    print("PASS str_concat_safe | 100x loop | no_ring_overwrite=ok")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         test_niat_dict_whitebox(tmp)
         test_niat_dict_e2e_sync(tmp)
         test_legacy_nested_and_no_silent_drop(tmp)
-    print("ALL RUNTIME TESTS PASSED (3/3)")
+        test_string_concat_no_overwrite(tmp)
+    print("ALL RUNTIME TESTS PASSED (4/4)")
 
 
 if __name__ == "__main__":

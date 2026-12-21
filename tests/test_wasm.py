@@ -348,6 +348,51 @@ console.log(`PASS alloc_overflow   | ${{bytes.length}}B | mem=${{initB}}B | guar
     print(out)
 
 
+def test_math_edge_cases(tmp: str) -> None:
+    wasm = os.path.join(tmp, "math_edge.wasm")
+    build_wasm(
+        "tugas f_hypot(x, y)\n    kembali hypot(x, y)\nselesai\n"
+        "tugas f_atan2(y, x)\n    kembali atan2(y, x)\nselesai\n",
+        wasm,
+    )
+    out = run_node(f"""
+const fs = require("fs");
+const bytes = fs.readFileSync({wasm!r});
+const mod = new WebAssembly.Module(bytes);
+if (WebAssembly.Module.imports(mod).length !== 0) throw new Error("Expected 0 imports");
+const {{ f_hypot, f_atan2 }} = new WebAssembly.Instance(mod, {{}}).exports;
+const near = (a, b, rel = 1e-14) => Math.abs(a - b) <= rel * Math.max(1, Math.abs(b));
+
+if (!near(f_hypot(3e200, 4e200), 5e200)) throw new Error("hypot large overflow");
+if (!near(f_hypot(3e-200, 4e-200), 5e-200, 1e-12)) throw new Error("hypot tiny underflow");
+if (f_hypot(Infinity, NaN) !== Infinity) throw new Error("hypot(Inf, NaN) != Inf");
+if (f_hypot(NaN, -Infinity) !== Infinity) throw new Error("hypot(NaN, -Inf) != Inf");
+if (!Number.isNaN(f_hypot(NaN, 1))) throw new Error("hypot(NaN, 1) != NaN");
+if (f_hypot(0, 0) !== 0) throw new Error("hypot(0, 0) != 0");
+
+const cases = [
+  [Infinity, Infinity, Math.PI / 4],
+  [-Infinity, Infinity, -Math.PI / 4],
+  [Infinity, -Infinity, 3 * Math.PI / 4],
+  [-Infinity, -Infinity, -3 * Math.PI / 4],
+  [1, Infinity, 0],
+  [1, -Infinity, Math.PI],
+  [-1, -Infinity, -Math.PI],
+  [Infinity, 1, Math.PI / 2],
+  [-Infinity, 1, -Math.PI / 2],
+];
+for (const [y, x, exp] of cases) {{
+  const got = f_atan2(y, x);
+  if (!near(got, exp)) throw new Error(`atan2(${{y}}, ${{x}}) got=${{got}} exp=${{exp}}`);
+}}
+if (!Number.isNaN(f_atan2(NaN, 1)) || !Number.isNaN(f_atan2(1, NaN))) {{
+  throw new Error("atan2 NaN propagation failed");
+}}
+console.log(`PASS math_edge_cases | ${{bytes.length}}B | hypot=6/6 | atan2=11/11`);
+""")
+    print(out)
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         test_allocator_stress(tmp)
@@ -358,7 +403,8 @@ def main() -> None:
         test_trig_large_range(tmp)
         test_arena_coalesce_edge(tmp)
         test_alloc_overflow(tmp)
-    print("ALL WASM TESTS PASSED (8/8)")
+        test_math_edge_cases(tmp)
+    print("ALL WASM TESTS PASSED (9/9)")
 
 
 if __name__ == "__main__":
