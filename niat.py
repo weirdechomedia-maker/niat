@@ -2281,6 +2281,7 @@ if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "--wasm":
         keep_c = False
         safe = False
+        gen_html = False
         out_path = ""
         files = []
         i = 2
@@ -2291,6 +2292,9 @@ if __name__ == "__main__":
                 i += 1
             elif a == "--safe":
                 safe = True
+                i += 1
+            elif a == "--html":
+                gen_html = True
                 i += 1
             elif a in ("-o", "--output"):
                 if i + 1 >= len(sys.argv):
@@ -2308,7 +2312,7 @@ if __name__ == "__main__":
             print("Pemakaian: niat --wasm <file.nt> [--keep-c] [-o out.wasm]")
             sys.exit(1)
         from niat_ast.__main__ import build_ast
-        build_ast(files[0], keep_c=keep_c, output=out_path, wasm=True, safe=safe)
+        build_ast(files[0], keep_c=keep_c, output=out_path, wasm=True, safe=safe, html=gen_html)
         sys.exit(0)
 
     if len(sys.argv) >= 2 and sys.argv[1] == "--build":
@@ -2366,7 +2370,7 @@ if __name__ == "__main__":
         print("  niat                                             (mode interaktif / REPL)")
         print("  niat <file.nt>                                   (jalankan langsung)")
         print("  niat --build <file.nt> [--keep-c] [-o out]       (compile native via AST + C)")
-        print("  niat --wasm <file.nt> [-o out.wasm]              (compile WebAssembly 0-import)")
+        print("  niat --wasm <file.nt> [--html] [-o out.wasm]     (compile WebAssembly 0-import)")
         print("  niat --build <file.nt> --legacy [--keep-c]       (fallback: engine regex v1.2.4)")
         print("  niat --version | -v | version                    (tampilkan versi)")
         print("  niat --help | -h | help                          (tampilkan bantuan)")

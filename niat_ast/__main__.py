@@ -3,12 +3,125 @@ import subprocess
 import sys
 from .codegen_c import load_source_with_imports, transpile_ast_to_c
 from .diagnostics import format_diagnostic
+from .ast_nodes import FuncDef
 from .lexer import LexError
-from .parser import ParseError
+from .parser import ParseError, parse
 from .typecheck import SemanticError
 
 
-def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False, safe: bool = False):
+
+def _extract_wasm_exports(kode: str):
+    """Ambil daftar (nama, params) dari semua definisi tugas di source."""
+    prog = parse(kode)
+    stmts = getattr(prog, "stmts", getattr(prog, "body", []))
+    return [(s.name, list(s.params)) for s in stmts if isinstance(s, FuncDef)]
+
+
+def _write_wasm_html_stub(wasm_out_path: str, exports):
+    wasm_name = os.path.basename(wasm_out_path)
+    base = wasm_out_path[:-5] if wasm_out_path.endswith(".wasm") else wasm_out_path
+    html_path = base + ".html"
+    title = os.path.splitext(wasm_name)[0]
+    exp_list = ", ".join(f"{nm}({', '.join(ps)})" for nm, ps in exports) or "(tidak ada tugas)"
+    init_fn = next((nm for nm, _ in exports if nm == "init" or nm.endswith("_init")), "")
+    tick_fn = next((nm for nm, _ in exports if nm == "tick" or nm.endswith("_tick")), "")
+
+    html = f"""<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{title} — Niat WASM</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{ width: 100%; height: 100%; overflow: hidden; background: #07192f; color: #e2e8f0; font-family: system-ui, sans-serif; }}
+  canvas {{ display: block; width: 100vw; height: 100vh; }}
+  #hud {{
+    position: fixed; top: 12px; left: 12px; padding: 10px 14px;
+    background: rgba(7, 25, 47, 0.78); border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 10px; font-size: 12px; line-height: 1.5; backdrop-filter: blur(6px);
+  }}
+  #hud code {{ color: #38bdf8; }}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div><strong>{title}</strong> (Niat WASM 0-import)</div>
+  <div>Status: <span id="status">Memuat {wasm_name}...</span></div>
+  <div>Exports: <code>{exp_list}</code></div>
+</div>
+<script>
+const WASM_URL = {wasm_name!r};
+const INIT_FN = {init_fn!r};
+const TICK_FN = {tick_fn!r};
+const STATE_LEN = 2048;
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const statusEl = document.getElementById("status");
+
+function resize() {{
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.floor(window.innerWidth * dpr);
+  canvas.height = Math.floor(window.innerHeight * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}}
+window.addEventListener("resize", resize);
+resize();
+
+async function loadWasm(url) {{
+  if (WebAssembly.instantiateStreaming) {{
+    try {{
+      const res = await fetch(url);
+      if (res.ok) return (await WebAssembly.instantiateStreaming(res, {{}})).instance;
+    }} catch (_) {{}}
+  }}
+  const bytes = await (await fetch(url)).arrayBuffer();
+  return (await WebAssembly.instantiate(bytes, {{}})).instance;
+}}
+
+loadWasm(WASM_URL).then((instance) => {{
+  const ex = instance.exports;
+  const ptr = ex.alloc_f64 ? ex.alloc_f64(STATE_LEN) : 0;
+  const view = () => new Float64Array(ex.memory.buffer, ptr, STATE_LEN);
+  const st = view();
+  st[0] = window.innerWidth;
+  st[1] = window.innerHeight;
+
+  if (INIT_FN && typeof ex[INIT_FN] === "function") {{
+    ex[INIT_FN](ptr);
+  }}
+  statusEl.textContent = "Aktif";
+
+  let last = performance.now();
+  function frame(now) {{
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const buf = view();
+    buf[0] = window.innerWidth;
+    buf[1] = window.innerHeight;
+    buf[2] = dt;
+    if (TICK_FN && typeof ex[TICK_FN] === "function") {{
+      ex[TICK_FN](ptr);
+    }}
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    requestAnimationFrame(frame);
+  }}
+  requestAnimationFrame(frame);
+}}).catch((err) => {{
+  statusEl.textContent = "Gagal: " + err.message;
+  console.error(err);
+}});
+</script>
+</body>
+</html>
+"""
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    return html_path
+
+def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False, safe: bool = False, html: bool = False):
     kode = load_source_with_imports(file_nt)
     if output:
         out_bin = os.path.abspath(output)
@@ -75,6 +188,13 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
 
     ukuran = os.path.getsize(out_bin)
     print(f"[Niat v1.4-AST] Selesai! Ukuran binary '{label_bin}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
+    if wasm:
+        exports = _extract_wasm_exports(kode)
+        exp_str = ", ".join(f"{nm}({', '.join(ps)})" for nm, ps in exports) or "(tidak ada)"
+        print(f"[Niat v1.4-AST] Exports: {exp_str}")
+        if html:
+            html_path = _write_wasm_html_stub(out_bin, exports)
+            print(f"[Niat v1.4-AST] Generated HTML host: '{html_path}'")
 
 
 def main():
@@ -82,6 +202,7 @@ def main():
     keep_c = False
     build = False
     wasm = False
+    html = False
     output = ""
     files = []
     i = 0
@@ -96,6 +217,9 @@ def main():
         elif a == "--wasm":
             wasm = True
             build = True
+            i += 1
+        elif a == "--html":
+            html = True
             i += 1
         elif a in ("-o", "--output"):
             if i + 1 >= len(raw_args):
@@ -113,7 +237,7 @@ def main():
     if not build or not files:
         print("Pemakaian: python3 -m niat_ast --build <file.nt> [--keep-c] [-o <output>]")
         sys.exit(1)
-    build_ast(files[0], keep_c=keep_c, output=output, wasm=wasm)
+    build_ast(files[0], keep_c=keep_c, output=output, wasm=wasm, html=html)
 
 
 if __name__ == "__main__":
