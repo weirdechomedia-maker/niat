@@ -181,10 +181,10 @@ class Parser:
                 self.advance()
                 self.expect_eol()
                 return Continue(line=tok.line, col=tok.col)
-            if w == "lunas":
+            if w == "lunas" or (w == "release" and self.peek(1).kind not in ASSIGN_OPS and self.peek(1).kind != "LPAREN"):
                 self.advance()
                 if self.cur.kind != "IDENT":
-                    raise ParseError("Diharapkan nama variabel pinjaman setelah 'lunas'", self.cur.line, self.cur.col)
+                    raise ParseError(f"Diharapkan nama variabel pinjaman setelah '{w}'", self.cur.line, self.cur.col)
                 t_tok = self.advance()
                 self.expect_eol()
                 return Lunas(target=t_tok.value, line=tok.line, col=tok.col)
@@ -580,11 +580,11 @@ class Parser:
                 self.advance()
                 target = self.parse_postfix()
                 return SumList(target=target, line=tok.line, col=tok.col)
-            if tok.value == "hutang":
-                if self.peek(1).kind == "IDENT" and self.peek(1).value == "ubah":
+            if tok.value in ("hutang", "borrow"):
+                if self.peek(1).kind == "IDENT" and self.peek(1).value in ("ubah", "mut"):
                     if self.peek(2).kind != "IDENT":
                         bad = self.peek(2)
-                        raise ParseError("Diharapkan nama variabel setelah 'hutang ubah'", bad.line, bad.col)
+                        raise ParseError(f"Diharapkan nama variabel setelah '{tok.value} {self.peek(1).value}'", bad.line, bad.col)
                     self.advance()
                     self.advance()
                     t_tok = self.advance()
@@ -593,7 +593,7 @@ class Parser:
                     self.advance()
                     t_tok = self.advance()
                     return Borrow(target=t_tok.value, mutable=False, line=tok.line, col=tok.col)
-            if tok.value == "oper":
+            if tok.value in ("oper", "move"):
                 if self.peek(1).kind == "IDENT" and self.peek(1).value not in NON_ARG_WORDS:
                     self.advance()
                     t_tok = self.advance()

@@ -393,6 +393,103 @@ selesai
     print("PASS t1_2_wasm_deep_copy_no_leak")
 
 
+
+
+def test_t1_3_bilingual_en_errors():
+    expect_compile_err("""
+a = [1, 2, 3]
+b = move a
+print a[0]
+""", "E0005", "en_use_after_move_e0005")
+
+    expect_compile_err("""
+a = [1, 2, 3]
+r = borrow a
+r[0] = 9
+""", "E0006", "en_borrow_read_write_e0006")
+
+    expect_compile_err("""
+x = 10
+r = borrow x
+release r
+print r
+""", "E0007", "en_use_after_release_e0007")
+
+
+def test_t1_3_bilingual_en_parity_py_c_wasm():
+    code = """
+val = 10
+r1 = borrow val
+r2 = borrow val
+print r1 + r2
+release r1
+release r2
+
+w = borrow mut val
+w += 5
+release w
+print val
+
+data = [10, 20, 30]
+wd = borrow mut data
+wd[1] = 99
+append 40 ke wd
+print panjang(wd)
+release wd
+print data[1]
+print data[3]
+
+moved = move data
+print moved[0]
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "en_hutang.nt")
+        bin_path = os.path.join(td, "en_hutang_bin")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        r_py = run([sys.executable, NIAT_PY, nt])
+        assert r_py.returncode == 0, r_py.stderr
+        r_build = run([sys.executable, NIAT_PY, "--build", nt, "-o", bin_path])
+        assert r_build.returncode == 0, r_build.stderr
+        r_c = run([bin_path])
+        assert r_c.returncode == 0, r_c.stderr
+        assert r_py.stdout == r_c.stdout == "20\n15\n4\n99\n40\n10\n", (
+            f"PY={r_py.stdout!r}, C={r_c.stdout!r}"
+        )
+
+    wasm_code = """
+func en_ownership(x)
+    arr = [1.0, 2.0, 3.0]
+    wm = borrow mut arr
+    wm[0] = x
+    release wm
+    arr2 = move arr
+    r = borrow arr2
+    out = r[0] + r[2]
+    release r
+    return out
+end
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "en_wasm.nt")
+        wasm_path = os.path.join(td, "en_wasm.wasm")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(wasm_code)
+        r_build = run([sys.executable, NIAT_PY, "--wasm", nt, "-o", wasm_path])
+        assert r_build.returncode == 0, r_build.stderr
+        js = (
+            "const fs=require('fs');"
+            f"const buf=fs.readFileSync({wasm_path!r});"
+            "WebAssembly.instantiate(buf,{}).then(({instance})=>{"
+            "console.log(instance.exports.en_ownership(7.0));"
+            "});"
+        )
+        r_node = run(["node", "-e", js])
+        assert r_node.returncode == 0, r_node.stderr
+        assert float(r_node.stdout.strip()) == 10.0, r_node.stdout
+    print("PASS t1_3_bilingual_en_parity_py_c_wasm")
+
+
 if __name__ == "__main__":
     test_use_after_move_e0005()
     test_move_in_loop_e0005()
@@ -406,3 +503,5 @@ if __name__ == "__main__":
     test_t1_1_wasm_raii_no_leak()
     test_t1_2_deep_copy_alias_safety_c_py()
     test_t1_2_wasm_deep_copy_no_leak()
+    test_t1_3_bilingual_en_errors()
+    test_t1_3_bilingual_en_parity_py_c_wasm()

@@ -179,13 +179,13 @@ def jalankan_niat(kode, cli_args=None):
         for _bk, _bt in borrow_aliases.items():
             if _bt in env:
                 env[_bk] = env[_bt]
-        m_oper = re.match(r'^oper\s+(\w+)$', eksp)
+        m_oper = re.match(r'^(?:oper|move)\s+(\w+)$', eksp)
         if m_oper:
             return env.get(m_oper.group(1), m_oper.group(1))
-        m_hm = re.match(r'^hutang\s+ubah\s+(\w+)$', eksp)
+        m_hm = re.match(r'^(?:hutang|borrow)\s+(?:ubah|mut)\s+(\w+)$', eksp)
         if m_hm:
             return env.get(m_hm.group(1), m_hm.group(1))
-        m_hr = re.match(r'^hutang\s+(\w+)$', eksp)
+        m_hr = re.match(r'^(?:hutang|borrow)\s+(\w+)$', eksp)
         if m_hr:
             return env.get(m_hr.group(1), m_hr.group(1))
 
@@ -312,8 +312,8 @@ def jalankan_niat(kode, cli_args=None):
                 raise NiatBreak()
             elif baris == "lanjut":
                 raise NiatContinue()
-            elif baris.startswith("lunas "):
-                _ln = baris[6:].strip()
+            elif baris.startswith("lunas ") or baris.startswith("release "):
+                _ln = baris.split(None, 1)[1].strip()
                 borrow_aliases.pop(_ln, None)
                 env.pop(_ln, None)
                 idx += 1
@@ -491,8 +491,8 @@ def jalankan_niat(kode, cli_args=None):
                         target_obj[key_val] = val_rhs
                 else:
                     _kanan_s = kanan.strip()
-                    _mb_mut = re.match(r'^hutang\s+ubah\s+(\w+)$', _kanan_s)
-                    _mb_ro = re.match(r'^hutang\s+(\w+)$', _kanan_s)
+                    _mb_mut = re.match(r'^(?:hutang|borrow)\s+(?:ubah|mut)\s+(\w+)$', _kanan_s)
+                    _mb_ro = re.match(r'^(?:hutang|borrow)\s+(\w+)$', _kanan_s)
                     if _mb_mut:
                         _rt = borrow_aliases.get(_mb_mut.group(1), _mb_mut.group(1))
                         borrow_aliases[kiri_s] = _rt
@@ -503,12 +503,12 @@ def jalankan_niat(kode, cli_args=None):
                         env[kiri_s] = env.get(_rt)
                     elif kiri_s in borrow_aliases:
                         _rt = borrow_aliases[kiri_s]
-                        if isinstance(val_rhs, (list, dict)) and not re.match(r'^oper\s+\w+$', _kanan_s):
+                        if isinstance(val_rhs, (list, dict)) and not re.match(r'^(?:oper|move)\s+\w+$', _kanan_s):
                             val_rhs = val_rhs.copy()
                         env[_rt] = val_rhs
                         env[kiri_s] = val_rhs
                     else:
-                        if isinstance(val_rhs, (list, dict)) and not re.match(r'^oper\s+\w+$', _kanan_s):
+                        if isinstance(val_rhs, (list, dict)) and not re.match(r'^(?:oper|move)\s+\w+$', _kanan_s):
                             val_rhs = val_rhs.copy()
                         env[kiri_s] = val_rhs
                 idx += 1
