@@ -503,9 +503,13 @@ def jalankan_niat(kode, cli_args=None):
                         env[kiri_s] = env.get(_rt)
                     elif kiri_s in borrow_aliases:
                         _rt = borrow_aliases[kiri_s]
+                        if isinstance(val_rhs, (list, dict)) and not re.match(r'^oper\s+\w+$', _kanan_s):
+                            val_rhs = val_rhs.copy()
                         env[_rt] = val_rhs
                         env[kiri_s] = val_rhs
                     else:
+                        if isinstance(val_rhs, (list, dict)) and not re.match(r'^oper\s+\w+$', _kanan_s):
+                            val_rhs = val_rhs.copy()
                         env[kiri_s] = val_rhs
                 idx += 1
             else:
@@ -799,6 +803,39 @@ static inline void niat_dict_free(NiatDict* d) {
     d->hash_len = 0;
     d->arr_len = 0;
     d->arr_cap = 0;
+}
+static inline NiatDict niat_dict_clone(const NiatDict* src) {
+    NiatDict dst = niat_dict_new();
+    if (!src) return dst;
+    dst.len = src->len;
+    dst.hash_len = src->hash_len;
+    dst.arr_len = src->arr_len;
+    if (src->cap > 0 && src->data) {
+        dst.cap = src->cap;
+        dst.data = (NiatDictEntry*)calloc(src->cap, sizeof(NiatDictEntry));
+        if (!dst.data) exit(1);
+        for (size_t i = 0; i < src->cap; i++) {
+            dst.data[i] = src->data[i];
+            if (!src->data[i].used) continue;
+            if (!src->data[i].key_sso && src->data[i].key) {
+                dst.data[i].key = strdup(src->data[i].key);
+                if (!dst.data[i].key) exit(1);
+            }
+            if (src->data[i].is_str && src->data[i].str_val) {
+                dst.data[i].str_val = strdup(src->data[i].str_val);
+                if (!dst.data[i].str_val) exit(1);
+            }
+        }
+    }
+    if (src->arr_cap > 0 && src->arr_num && src->arr_used) {
+        dst.arr_cap = src->arr_cap;
+        dst.arr_num = (double*)malloc(src->arr_cap * sizeof(double));
+        dst.arr_used = (unsigned char*)malloc(src->arr_cap * sizeof(unsigned char));
+        if (!dst.arr_num || !dst.arr_used) exit(1);
+        memcpy(dst.arr_num, src->arr_num, src->arr_cap * sizeof(double));
+        memcpy(dst.arr_used, src->arr_used, src->arr_cap * sizeof(unsigned char));
+    }
+    return dst;
 }
 static inline void niat_dict_hash_del(NiatDict* d, const char* k) {
     if (!k || d->cap == 0 || d->hash_len == 0) return;

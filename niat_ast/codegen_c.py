@@ -169,10 +169,11 @@ def _collect_loop_info(stmts: List[object], assigned: Set[str], used_in_mod: Set
 _RAII_HEAP_TYPES = ("list_double", "list_long", "list_str", "dict")
 
 
-def _collect_unsafe_raii_vars(stmts: List[object], scope: Dict[str, str]) -> Set[str]:
-    """Kumpulkan variabel heap yang tidak boleh di-auto-free (manual alloc, plain alias, atau di-return langsung)."""
+def _collect_unsafe_raii_vars(stmts: List[object], scope: Dict[str, str], params: Optional[Set[str]] = None) -> Set[str]:
+    """Kumpulkan variabel heap yang tidak boleh di-auto-free (manual alloc, param, atau di-return langsung)."""
     import dataclasses
-    unsafe: Set[str] = set()
+    unsafe: Set[str] = set(params) if params else set()
+    copy_edges: List[Tuple[str, str]] = []
     stack: List[object] = list(stmts)
     while stack:
         n = stack.pop()
@@ -189,8 +190,7 @@ def _collect_unsafe_raii_vars(stmts: List[object], scope: Dict[str, str]) -> Set
             if isinstance(val, A.Call) and val.name in ("alloc_f64", "alloc_long"):
                 unsafe.add(nm)
             elif isinstance(val, A.Var) and scope.get(val.name) in _RAII_HEAP_TYPES:
-                unsafe.add(nm)
-                unsafe.add(val.name)
+                copy_edges.append((nm, val.name))
             elif isinstance(val, A.Call) and val.name != "pisah" and scope.get(nm) in _RAII_HEAP_TYPES:
                 unsafe.add(nm)
         elif isinstance(n, A.Return):
@@ -207,6 +207,14 @@ def _collect_unsafe_raii_vars(stmts: List[object], scope: Dict[str, str]) -> Set
                 stack.append(getattr(n, f.name))
         elif hasattr(n, "__dict__"):
             stack.extend(n.__dict__.values())
+    # Propagasi: jika sumber adalah pointer manual/param, salinannya juga raw pointer
+    changed = True
+    while changed:
+        changed = False
+        for dst, src in copy_edges:
+            if src in unsafe and dst not in unsafe:
+                unsafe.add(dst)
+                changed = True
     return unsafe
 
 
@@ -221,6 +229,7 @@ class CCodeGen:
         self._pure_borrows: Set[str] = set()
         self._cur_raii_vars: List[Tuple[str, str]] = []
         self._cur_raii_set: Set[str] = set()
+        self._cur_unsafe_raii: Set[str] = set()
         self.tmp_id = 0
 
     def next_id(self, prefix: str) -> str:
@@ -266,7 +275,8 @@ class CCodeGen:
                 excl = set(sig.params) | self._pure_borrows | ro_consts
                 hoisted = self._emit_hoist_decls(sig.local_types, excl, "    ")
                 body_lines.extend(hoisted)
-                unsafe_raii = _collect_unsafe_raii_vars(stmt.body, sig.local_types)
+                unsafe_raii = _collect_unsafe_raii_vars(stmt.body, sig.local_types, set(sig.params))
+                self._cur_unsafe_raii = unsafe_raii
                 self._cur_raii_vars = [
                     (nm, sig.local_types[nm])
                     for nm in sorted(sig.local_types.keys())
@@ -300,6 +310,7 @@ class CCodeGen:
             if not (isinstance(s, A.Assign) and s.op == "=" and s.name in self.info.top_consts)
         ]
         unsafe_main = _collect_unsafe_raii_vars(main_stmts_emit, self.info.global_types)
+        self._cur_unsafe_raii = unsafe_main
         self._cur_raii_vars = [
             (nm, self.info.global_types[nm])
             for nm in sorted(self.info.global_types.keys())
@@ -814,6 +825,31 @@ class CCodeGen:
                     out.append(f"{indent}{lhs} = niat_concat_ss({lhs}, {self._emit_to_str(node.value, scope, promoted, rename)});")
                 elif node.op == "/=":
                     out.append(f"{indent}{lhs} = ((double)({lhs}) / (double)({self._emit_expr(node.value, scope, promoted, rename)}));")
+                elif (
+                    node.op == "="
+                    and isinstance(node.value, A.Var)
+                    and t in _RAII_HEAP_TYPES
+                    and self._aliases.get(node.value.name, node.value.name) not in self._cur_unsafe_raii
+                    and self._aliases.get(node.value.name, node.value.name) not in self._cur_params
+                ):
+                    src_nm = self._aliases.get(node.value.name, node.value.name)
+                    if name != src_nm:
+                        if t in ("list_double", "list_long", "list_str"):
+                            if name in self._cur_raii_set:
+                                out.append(self._emit_free_var(name, t, indent))
+                            else:
+                                out.append(f"{indent}{name} = NULL; {name}_len = 0; {name}_cap = 0;")
+                            if t == "list_str":
+                                out.append(f"{indent}for (long _nci = 0; _nci < {src_nm}_len; _nci++) niat_str_list_push(&{name}, &{name}_len, &{name}_cap, {src_nm}[_nci]);")
+                            elif t == "list_long":
+                                out.append(f"{indent}for (long _nci = 0; _nci < {src_nm}_len; _nci++) niat_long_list_push(&{name}, &{name}_len, &{name}_cap, (long)({src_nm}[_nci]));")
+                            else:
+                                out.append(f"{indent}for (long _nci = 0; _nci < {src_nm}_len; _nci++) niat_list_push(&{name}, &{name}_len, &{name}_cap, (double)({src_nm}[_nci]));")
+                        elif t == "dict":
+                            out.append(f"{indent}{{ NiatDict _nd_cp = niat_dict_clone(&{src_nm});")
+                            if name in self._cur_raii_set:
+                                out.append(self._emit_free_var(name, "dict", indent + "    "))
+                            out.append(f"{indent}    {name} = _nd_cp; }}")
                 else:
                     ve = self._emit_expr(node.value, scope, promoted, rename)
                     out.append(f"{indent}{lhs} {node.op} {ve};")

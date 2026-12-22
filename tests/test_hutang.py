@@ -292,6 +292,107 @@ selesai
     print("PASS t1_1_wasm_raii_no_leak")
 
 
+
+
+def test_t1_2_deep_copy_alias_safety_c_py():
+    code = """
+data = [10, 20, 30]
+salinan = data
+salinan[0] = 99
+tambah 40 ke salinan
+
+baru = oper data
+tambah 50 ke baru
+tambah 60 ke baru
+
+tampil salinan[0]
+tampil panjang(salinan)
+tampil baru[0]
+tampil panjang(baru)
+
+d1 = {"k": "lama", 1: 10}
+d2 = d1
+d2["k"] = "baru"
+d2[1] = 20
+d3 = oper d1
+
+tampil d2["k"]
+tampil d2[1]
+tampil d3["k"]
+tampil d3[1]
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "deepcopy.nt")
+        bin_path = os.path.join(td, "deepcopy_bin")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        r_py = run([sys.executable, NIAT_PY, nt])
+        assert r_py.returncode == 0, r_py.stderr
+        r_build = run([sys.executable, NIAT_PY, "--build", nt, "-o", bin_path, "--keep-c"])
+        assert r_build.returncode == 0, r_build.stderr
+        c_code = Path(bin_path + ".c").read_text(encoding="utf-8")
+        assert "niat_dict_clone(&d1)" in c_code, "dict assign biasa harus memanggil niat_dict_clone"
+        assert "niat_dict_free(&d2)" in c_code, "salinan dict harus ikut RAII auto-free"
+        assert "free(salinan)" in c_code, "salinan list harus ikut RAII auto-free"
+        r_c = run([bin_path])
+        assert r_c.returncode == 0, r_c.stderr
+        # Normalisasi 20 vs 20.0 pada NiatDict numerik
+        py_lines = [x.removesuffix(".0") if x.endswith(".0") else x for x in r_py.stdout.splitlines()]
+        c_lines = [x.removesuffix(".0") if x.endswith(".0") else x for x in r_c.stdout.splitlines()]
+        assert py_lines == c_lines, f"Mismatch PY vs C:\nPY={r_py.stdout!r}\nC={r_c.stdout!r}"
+    print("PASS t1_2_deep_copy_alias_safety_c_py")
+
+
+def test_t1_2_wasm_deep_copy_no_leak():
+    code = """
+tugas salin_hitung(n)
+    a = [1.0, 2.0, 3.0]
+    b = a
+    b[0] = 9.0
+    tambah n ke b
+    kembali a[0] + b[0] + b[3]
+selesai
+
+tugas loop_salin(kali)
+    total = 0.0
+    i = 0
+    selama i < kali
+        total += salin_hitung(i)
+        i += 1
+    selesai
+    kembali total
+selesai
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "wasm_dc.nt")
+        wasm_path = os.path.join(td, "wasm_dc.wasm")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        r_build = run([sys.executable, NIAT_PY, "--wasm", nt, "-o", wasm_path])
+        assert r_build.returncode == 0, r_build.stderr
+        js = (
+            "const fs=require('fs');"
+            f"const buf=fs.readFileSync({wasm_path!r});"
+            "WebAssembly.instantiate(buf,{}).then(({instance})=>{"
+            "const e=instance.exports;"
+            "const r1=e.loop_salin(100);"
+            "const m1=e.memory.buffer.byteLength;"
+            "const r2=e.loop_salin(1000);"
+            "const m2=e.memory.buffer.byteLength;"
+            "console.log(JSON.stringify({r1,r2,m1,m2}));"
+            "});"
+        )
+        r_node = run(["node", "-e", js])
+        assert r_node.returncode == 0, r_node.stderr
+        import json
+        res = json.loads(r_node.stdout.strip())
+        # per iterasi: 1.0 + 9.0 + i = 10 + i
+        assert res["r1"] == 1000.0 + 4950.0, res
+        assert res["r2"] == 10000.0 + 499500.0, res
+        assert res["m1"] == res["m2"], f"WASM deep copy bocor: m1={res['m1']} -> m2={res['m2']}"
+    print("PASS t1_2_wasm_deep_copy_no_leak")
+
+
 if __name__ == "__main__":
     test_use_after_move_e0005()
     test_move_in_loop_e0005()
@@ -303,3 +404,5 @@ if __name__ == "__main__":
     print("ALL HUTANG TESTS PASSED (7/7)")
     test_t1_1_raii_and_move_overwrite_c()
     test_t1_1_wasm_raii_no_leak()
+    test_t1_2_deep_copy_alias_safety_c_py()
+    test_t1_2_wasm_deep_copy_no_leak()
