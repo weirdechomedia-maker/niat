@@ -1,3 +1,4 @@
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -182,6 +183,115 @@ const fs = require('fs');
         assert r.returncode == 0 and "WASM_HUTANG_OK 18" in r.stdout, f"Node gagal:\n{r.stdout}\n{r.stderr}"
     print("PASS hutang_parity_py_c_wasm")
 
+
+
+def test_t1_1_raii_and_move_overwrite_c():
+    code = """
+tugas ambil_nama(k)
+    d = {"a": "kopi", "b": "teh"}
+    arr = [10, 20, 30]
+    jika k == 1
+        kembali d["a"]
+    selesai
+    kembali d["b"]
+selesai
+
+tugas hitung_lokal(n)
+    buf = [1.0, 2.0, 3.0]
+    tambah n ke buf
+    kembali jumlah dari buf
+selesai
+
+a = [1, 2, 3]
+b = [9, 8]
+b = oper a
+tampil b[0]
+tampil panjang(b)
+
+d1 = {"x": "satu"}
+d2 = {"x": "dua"}
+d2 = oper d1
+tampil d2["x"]
+
+tampil ambil_nama(1)
+tampil ambil_nama(2)
+tampil hitung_lokal(4)
+
+bagian = pisah("x,y", ",")
+i = 0
+selama i < 5
+    bagian = pisah("p,q,r", ",")
+    i += 1
+selesai
+tampil bagian[1]
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "raii.nt")
+        bin_path = os.path.join(td, "raii_bin")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        r_py = run([sys.executable, NIAT_PY, nt])
+        assert r_py.returncode == 0, r_py.stderr
+        r_build = run([sys.executable, NIAT_PY, "--build", nt, "-o", bin_path, "--keep-c"])
+        assert r_build.returncode == 0, r_build.stderr
+        c_path = bin_path + ".c"
+        c_code = Path(c_path).read_text(encoding="utf-8")
+        assert "niat_dict_free(&d)" in c_code, "RAII auto-free dict lokal harus di-emit"
+        assert "niat_dict_free(&d2)" in c_code, "oper dict harus free tujuan lama"
+        assert "free(buf)" in c_code, "RAII auto-free list lokal harus di-emit"
+        r_c = run([bin_path])
+        assert r_c.returncode == 0, r_c.stderr
+        assert r_py.stdout == r_c.stdout, f"Mismatch PY vs C:\nPY={r_py.stdout!r}\nC={r_c.stdout!r}"
+    print("PASS t1_1_raii_and_move_overwrite_c")
+
+
+def test_t1_1_wasm_raii_no_leak():
+    code = """
+tugas kerja(n)
+    arr = [1.0, 2.0, 3.0, 4.0]
+    tambah n ke arr
+    kembali arr[4]
+selesai
+
+tugas tes_loop(kali)
+    total = 0.0
+    i = 0
+    selama i < kali
+        total += kerja(i)
+        i += 1
+    selesai
+    kembali total
+selesai
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "wasm_raii.nt")
+        wasm_path = os.path.join(td, "wasm_raii.wasm")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        r_build = run([sys.executable, NIAT_PY, "--wasm", nt, "-o", wasm_path])
+        assert r_build.returncode == 0, r_build.stderr
+        js = (
+            "const fs=require('fs');"
+            f"const buf=fs.readFileSync({wasm_path!r});"
+            "WebAssembly.instantiate(buf,{}).then(({instance})=>{"
+            "const e=instance.exports;"
+            "const r1=e.tes_loop(200);"
+            "const m1=e.memory.buffer.byteLength;"
+            "const r2=e.tes_loop(2000);"
+            "const m2=e.memory.buffer.byteLength;"
+            "console.log(JSON.stringify({r1,r2,m1,m2}));"
+            "});"
+        )
+        r_node = run(["node", "-e", js])
+        assert r_node.returncode == 0, r_node.stderr
+        import json
+        res = json.loads(r_node.stdout.strip())
+        assert res["r1"] == 19900.0, res
+        assert res["r2"] == 1999000.0, res
+        assert res["m1"] == res["m2"], f"WASM memory bocor: m1={res['m1']} -> m2={res['m2']}"
+    print("PASS t1_1_wasm_raii_no_leak")
+
+
 if __name__ == "__main__":
     test_use_after_move_e0005()
     test_move_in_loop_e0005()
@@ -191,3 +301,5 @@ if __name__ == "__main__":
     test_lunas_errors_e0007()
     test_hutang_parity_py_c_wasm()
     print("ALL HUTANG TESTS PASSED (7/7)")
+    test_t1_1_raii_and_move_overwrite_c()
+    test_t1_1_wasm_raii_no_leak()

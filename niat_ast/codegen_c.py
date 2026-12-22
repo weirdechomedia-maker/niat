@@ -166,6 +166,50 @@ def _collect_loop_info(stmts: List[object], assigned: Set[str], used_in_mod: Set
             _collect_loop_info([node.expr], assigned, used_in_mod, in_mod)
 
 
+_RAII_HEAP_TYPES = ("list_double", "list_long", "list_str", "dict")
+
+
+def _collect_unsafe_raii_vars(stmts: List[object], scope: Dict[str, str]) -> Set[str]:
+    """Kumpulkan variabel heap yang tidak boleh di-auto-free (manual alloc, plain alias, atau di-return langsung)."""
+    import dataclasses
+    unsafe: Set[str] = set()
+    stack: List[object] = list(stmts)
+    while stack:
+        n = stack.pop()
+        if n is None or isinstance(n, (str, int, float, bool)):
+            continue
+        if isinstance(n, (list, tuple)):
+            stack.extend(n)
+            continue
+        if isinstance(n, A.FuncDef):
+            continue
+        if isinstance(n, A.Assign):
+            val = getattr(n, "value", None)
+            nm = getattr(n, "name", None)
+            if isinstance(val, A.Call) and val.name in ("alloc_f64", "alloc_long"):
+                unsafe.add(nm)
+            elif isinstance(val, A.Var) and scope.get(val.name) in _RAII_HEAP_TYPES:
+                unsafe.add(nm)
+                unsafe.add(val.name)
+            elif isinstance(val, A.Call) and val.name != "pisah" and scope.get(nm) in _RAII_HEAP_TYPES:
+                unsafe.add(nm)
+        elif isinstance(n, A.Return):
+            val = getattr(n, "value", None)
+            if isinstance(val, A.Var) and scope.get(val.name) in _RAII_HEAP_TYPES:
+                unsafe.add(val.name)
+        elif isinstance(n, A.Call):
+            if n.name in ("free_f64", "free_long"):
+                for a in n.args:
+                    if isinstance(a, A.Var):
+                        unsafe.add(a.name)
+        if dataclasses.is_dataclass(n) and not isinstance(n, type):
+            for f in dataclasses.fields(n):
+                stack.append(getattr(n, f.name))
+        elif hasattr(n, "__dict__"):
+            stack.extend(n.__dict__.values())
+    return unsafe
+
+
 class CCodeGen:
     def __init__(self, program: A.Program, info: TypeInfo, wasm: bool = False, safe: bool = False):
         self.program = program
@@ -175,6 +219,8 @@ class CCodeGen:
         self._cur_params: Set[str] = set()
         self._aliases: Dict[str, str] = {}
         self._pure_borrows: Set[str] = set()
+        self._cur_raii_vars: List[Tuple[str, str]] = []
+        self._cur_raii_set: Set[str] = set()
         self.tmp_id = 0
 
     def next_id(self, prefix: str) -> str:
@@ -217,8 +263,16 @@ class CCodeGen:
                 self._aliases = {}
                 self._pure_borrows = self.info.func_pure_borrows.get(sig.name, set())
                 ro_consts = set(self.info.top_consts.keys()) - self.info.func_assigned_vars.get(stmt.name, set())
-                hoisted = self._emit_hoist_decls(sig.local_types, set(sig.params) | self._pure_borrows | ro_consts, "    ")
+                excl = set(sig.params) | self._pure_borrows | ro_consts
+                hoisted = self._emit_hoist_decls(sig.local_types, excl, "    ")
                 body_lines.extend(hoisted)
+                unsafe_raii = _collect_unsafe_raii_vars(stmt.body, sig.local_types)
+                self._cur_raii_vars = [
+                    (nm, sig.local_types[nm])
+                    for nm in sorted(sig.local_types.keys())
+                    if nm not in excl and nm not in unsafe_raii and sig.local_types[nm] in _RAII_HEAP_TYPES
+                ]
+                self._cur_raii_set = {nm for nm, _ in self._cur_raii_vars}
                 self._emit_block(
                     stmt.body,
                     body_lines,
@@ -228,6 +282,8 @@ class CCodeGen:
                     "    ",
                     sig.ret_type if sig.has_return else "void",
                 )
+                if self._cur_raii_vars and not (stmt.body and isinstance(stmt.body[-1], A.Return)):
+                    body_lines.extend(self._emit_raii_frees("    "))
                 func_chunks.append(f"{'' if self.wasm else 'static '}{ret_c} {stmt.name}({psig}) {{\n" + "\n".join(body_lines) + "\n}\n")
 
         self._cur_params = set()
@@ -237,11 +293,19 @@ class CCodeGen:
             "    _niat_argc = argc;",
             "    _niat_argv = argv;",
         ]
-        main_lines.extend(self._emit_hoist_decls(self.info.global_types, self._pure_borrows | set(self.info.top_consts.keys()), "    "))
+        main_excl = self._pure_borrows | set(self.info.top_consts.keys())
+        main_lines.extend(self._emit_hoist_decls(self.info.global_types, main_excl, "    "))
         main_stmts_emit = [
             s for s in main_stmts
             if not (isinstance(s, A.Assign) and s.op == "=" and s.name in self.info.top_consts)
         ]
+        unsafe_main = _collect_unsafe_raii_vars(main_stmts_emit, self.info.global_types)
+        self._cur_raii_vars = [
+            (nm, self.info.global_types[nm])
+            for nm in sorted(self.info.global_types.keys())
+            if nm not in main_excl and nm not in unsafe_main and self.info.global_types[nm] in _RAII_HEAP_TYPES
+        ]
+        self._cur_raii_set = {nm for nm, _ in self._cur_raii_vars}
         self._emit_block(
             main_stmts_emit,
             main_lines,
@@ -251,6 +315,8 @@ class CCodeGen:
             "    ",
             "void",
         )
+        if self._cur_raii_vars:
+            main_lines.extend(self._emit_raii_frees("    "))
         main_lines.append("    return 0;")
 
         parts = [runtime]
@@ -290,6 +356,27 @@ class CCodeGen:
             elif t == "list_str":
                 out.append(f"{indent}char** {name} = NULL; long {name}_len = 0; long {name}_cap = 0;")
         return out
+
+    def _emit_free_var(self, name: str, t: str, indent: str) -> str:
+        if t in ("list_double", "list_long"):
+            fn = "niat_free((void*)" + name + ")" if self.wasm else f"free({name})"
+            return f"{indent}if ({name}) {{ {fn}; {name} = NULL; }} {name}_len = 0; {name}_cap = 0;"
+        if t == "list_str":
+            return (
+                f"{indent}{{ if ({name}) {{ for (long _nfi = 0; _nfi < {name}_len; _nfi++) free({name}[_nfi]); "
+                f"free({name}); {name} = NULL; }} {name}_len = 0; {name}_cap = 0; }}"
+            )
+        if t == "dict":
+            return f"{indent}niat_dict_free(&{name});"
+        return ""
+
+    def _emit_raii_frees(self, indent: str) -> List[str]:
+        lines: List[str] = []
+        for nm, t in self._cur_raii_vars:
+            line = self._emit_free_var(nm, t, indent)
+            if line:
+                lines.append(line)
+        return lines
 
     def _expr_type(self, expr, scope: Dict[str, str], rename: Dict[str, str]) -> str:
         if isinstance(expr, (A.Borrow, A.Move)):
@@ -658,17 +745,28 @@ class CCodeGen:
                     src_nm = self._aliases.get(node.value.target, node.value.target)
                     dst_nm = self._aliases.get(node.name, node.name)
                     dt = scope.get(dst_nm, scope.get(src_nm, "long"))
-                    if dt in ("list_double", "list_long", "list_str"):
-                        out.append(f"{indent}{dst_nm} = {src_nm}; {dst_nm}_len = {src_nm}_len; {dst_nm}_cap = {src_nm}_cap;")
-                        out.append(f"{indent}{src_nm} = NULL; {src_nm}_len = 0; {src_nm}_cap = 0;")
-                    else:
-                        out.append(f"{indent}{dst_nm} = {src_nm};")
+                    if dst_nm != src_nm:
+                        if dt in ("list_double", "list_long", "list_str"):
+                            if dst_nm in self._cur_raii_set:
+                                out.append(self._emit_free_var(dst_nm, dt, indent))
+                            out.append(f"{indent}{dst_nm} = {src_nm}; {dst_nm}_len = {src_nm}_len; {dst_nm}_cap = {src_nm}_cap;")
+                            out.append(f"{indent}{src_nm} = NULL; {src_nm}_len = 0; {src_nm}_cap = 0;")
+                        elif dt == "dict":
+                            if dst_nm in self._cur_raii_set:
+                                out.append(self._emit_free_var(dst_nm, dt, indent))
+                            out.append(f"{indent}{dst_nm} = {src_nm};")
+                            out.append(f"{indent}{src_nm} = niat_dict_new();")
+                        else:
+                            out.append(f"{indent}{dst_nm} = {src_nm};")
                     continue
                 name = self._aliases.get(node.name, node.name)
                 lhs = rename.get(name, name)
                 t = "long" if name in rename else scope.get(name, "long")
                 if isinstance(node.value, A.ListLit) and node.op == "=":
-                    out.append(f"{indent}{name} = NULL; {name}_len = 0; {name}_cap = 0;")
+                    if name in self._cur_raii_set and t in ("list_double", "list_long", "list_str"):
+                        out.append(self._emit_free_var(name, t, indent))
+                    else:
+                        out.append(f"{indent}{name} = NULL; {name}_len = 0; {name}_cap = 0;")
                     for it in node.value.items:
                         if t == "list_str":
                             out.append(
@@ -685,16 +783,33 @@ class CCodeGen:
                 elif isinstance(node.value, A.Call) and node.value.name == "pisah" and node.op == "=":
                     s0 = self._emit_to_str(node.value.args[0], scope, promoted, rename)
                     s1 = self._emit_to_str(node.value.args[1], scope, promoted, rename)
-                    out.append(f"{indent}{name} = niat_pisah({s0}, {s1}, &{name}_len, &{name}_cap);")
+                    if name in self._cur_raii_set:
+                        out.append(f"{indent}{{ long _npl = 0, _npc = 0; char** _npp = niat_pisah({s0}, {s1}, &_npl, &_npc);")
+                        out.append(self._emit_free_var(name, "list_str", indent + "    "))
+                        out.append(f"{indent}    {name} = _npp; {name}_len = _npl; {name}_cap = _npc; }}")
+                    else:
+                        out.append(f"{indent}{name} = niat_pisah({s0}, {s1}, &{name}_len, &{name}_cap);")
                 elif isinstance(node.value, A.DictLit) and node.op == "=":
-                    out.append(f"{indent}{name} = niat_dict_new();")
-                    for k, v in node.value.pairs:
-                        ke = self._emit_to_str(k, scope, promoted, rename)
-                        vt = self._expr_type(v, scope, rename)
-                        if vt == "str":
-                            out.append(f"{indent}niat_dict_set_str(&{name}, {ke}, {self._emit_expr(v, scope, promoted, rename)});")
-                        else:
-                            out.append(f"{indent}niat_dict_set_num(&{name}, {ke}, (double)({self._emit_expr(v, scope, promoted, rename)}));")
+                    if name in self._cur_raii_set:
+                        out.append(f"{indent}{{ NiatDict _nd_tmp = niat_dict_new();")
+                        for k, v in node.value.pairs:
+                            ke = self._emit_to_str(k, scope, promoted, rename)
+                            vt = self._expr_type(v, scope, rename)
+                            if vt == "str":
+                                out.append(f"{indent}    niat_dict_set_str(&_nd_tmp, {ke}, {self._emit_expr(v, scope, promoted, rename)});")
+                            else:
+                                out.append(f"{indent}    niat_dict_set_num(&_nd_tmp, {ke}, (double)({self._emit_expr(v, scope, promoted, rename)}));")
+                        out.append(self._emit_free_var(name, "dict", indent + "    "))
+                        out.append(f"{indent}    {name} = _nd_tmp; }}")
+                    else:
+                        out.append(f"{indent}{name} = niat_dict_new();")
+                        for k, v in node.value.pairs:
+                            ke = self._emit_to_str(k, scope, promoted, rename)
+                            vt = self._expr_type(v, scope, rename)
+                            if vt == "str":
+                                out.append(f"{indent}niat_dict_set_str(&{name}, {ke}, {self._emit_expr(v, scope, promoted, rename)});")
+                            else:
+                                out.append(f"{indent}niat_dict_set_num(&{name}, {ke}, (double)({self._emit_expr(v, scope, promoted, rename)}));")
                 elif node.op == "+=" and t == "str":
                     out.append(f"{indent}{lhs} = niat_concat_ss({lhs}, {self._emit_to_str(node.value, scope, promoted, rename)});")
                 elif node.op == "/=":
@@ -790,14 +905,39 @@ class CCodeGen:
                 out.append(f"{indent}niat_exec_cmd({self._emit_to_str(node.cmd, scope, promoted, rename)});")
 
             elif isinstance(node, A.Return):
-                if node.value is None:
-                    out.append(f"{indent}return;")
-                elif ret_type == "str":
-                    out.append(f"{indent}return {self._emit_to_str(node.value, scope, promoted, rename)};")
-                elif ret_type == "double":
-                    out.append(f"{indent}return (double)({self._emit_expr(node.value, scope, promoted, rename)});")
+                if not self._cur_raii_vars:
+                    if node.value is None:
+                        out.append(f"{indent}return;")
+                    elif ret_type == "str":
+                        out.append(f"{indent}return {self._emit_to_str(node.value, scope, promoted, rename)};")
+                    elif ret_type == "double":
+                        out.append(f"{indent}return (double)({self._emit_expr(node.value, scope, promoted, rename)});")
+                    else:
+                        out.append(f"{indent}return (long)({self._emit_expr(node.value, scope, promoted, rename)});")
                 else:
-                    out.append(f"{indent}return (long)({self._emit_expr(node.value, scope, promoted, rename)});")
+                    if node.value is None:
+                        out.extend(self._emit_raii_frees(indent))
+                        out.append(f"{indent}return;")
+                    elif ret_type == "str":
+                        rv = self._emit_to_str(node.value, scope, promoted, rename)
+                        has_str_container = any(t in ("list_str", "dict") for _, t in self._cur_raii_vars)
+                        out.append(f"{indent}{{ char* _niat_ret_raw = {rv};")
+                        if has_str_container and not self.wasm:
+                            out.append(f'{indent}    char* _niat_ret = (_niat_ret_raw && _niat_ret_raw[0]) ? strdup(_niat_ret_raw) : "";')
+                        else:
+                            out.append(f"{indent}    char* _niat_ret = _niat_ret_raw;")
+                        out.extend(self._emit_raii_frees(indent + "    "))
+                        out.append(f"{indent}    return _niat_ret; }}")
+                    elif ret_type == "double":
+                        rv = self._emit_expr(node.value, scope, promoted, rename)
+                        out.append(f"{indent}{{ double _niat_ret = (double)({rv});")
+                        out.extend(self._emit_raii_frees(indent + "    "))
+                        out.append(f"{indent}    return _niat_ret; }}")
+                    else:
+                        rv = self._emit_expr(node.value, scope, promoted, rename)
+                        out.append(f"{indent}{{ long _niat_ret = (long)({rv});")
+                        out.extend(self._emit_raii_frees(indent + "    "))
+                        out.append(f"{indent}    return _niat_ret; }}")
 
             elif isinstance(node, A.If):
                 out.append(f"{indent}if ({self._emit_expr(node.cond, scope, promoted, rename)}) {{")
