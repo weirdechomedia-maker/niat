@@ -164,7 +164,8 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         file_c = out_bin + ".c"
         label_bin = output
     else:
-        out_bin = os.path.splitext(os.path.basename(file_nt))[0]
+        base_name = os.path.splitext(os.path.basename(file_nt))[0]
+        out_bin = base_name + (".wasm" if wasm else "")
         file_c = out_bin + ".c"
         label_bin = out_bin
 
@@ -206,8 +207,7 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
     else:
         print(f"[Niat v1.4-AST] Generated {file_c} -> compiling binary '{label_bin}'...")
         gcc_cmd = ["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", out_bin]
-        if True:
-            gcc_cmd.append("-lm")
+        gcc_cmd.append("-lm")
         res = subprocess.run(gcc_cmd, capture_output=True, text=True)
         if res.returncode != 0:
             print("[Niat AST Error] Gagal compile dengan gcc:\n" + res.stderr)
@@ -246,7 +246,10 @@ def main():
     keep_c = False
     build = False
     wasm = False
+    safe = False
     html = False
+    serve = False
+    port = 8080
     output = ""
     files = []
     i = 0
@@ -262,9 +265,25 @@ def main():
             wasm = True
             build = True
             i += 1
+        elif a == "--safe":
+            safe = True
+            i += 1
         elif a == "--html":
             html = True
             i += 1
+        elif a == "--serve":
+            serve = True
+            if i + 1 < len(raw_args) and raw_args[i + 1].isdigit():
+                port = int(raw_args[i + 1])
+                i += 2
+            else:
+                i += 1
+        elif a == "--port":
+            if i + 1 >= len(raw_args) or not raw_args[i + 1].isdigit():
+                print("[Niat AST Error] Flag --port membutuhkan angka port.")
+                sys.exit(1)
+            port = int(raw_args[i + 1])
+            i += 2
         elif a in ("-o", "--output"):
             if i + 1 >= len(raw_args):
                 print("[Niat AST Error] Flag -o membutuhkan path output.")
@@ -281,7 +300,7 @@ def main():
     if not build or not files:
         print("Pemakaian: python3 -m niat_ast --build <file.nt> [--keep-c] [-o <output>]")
         sys.exit(1)
-    build_ast(files[0], keep_c=keep_c, output=output, wasm=wasm, html=html)
+    build_ast(files[0], keep_c=keep_c, output=output, wasm=wasm, safe=safe, html=html, serve=serve, port=port)
 
 
 if __name__ == "__main__":

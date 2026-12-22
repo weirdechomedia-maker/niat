@@ -860,4 +860,74 @@ WASM_RUNTIME_C = '/* Niat freestanding WebAssembly runtime (no libc / no POSIX) 
 def transpile_ast_to_c(source: str, wasm: bool = False, safe: bool = False) -> str:
     prog = parse(source)
     info = analyze(prog)
-    return CCodeGen(prog, info, wasm=wasm, safe=safe).generate()
+    code = CCodeGen(prog, info, wasm=wasm, safe=safe).generate()
+    if wasm:
+        code = _wasm_math_prelude(prog) + code
+    return code
+
+
+_WASM_MATH = {
+"floor": "static double floor(double x) { return __builtin_floor(x); }\n",
+"ceil": "static double ceil(double x) { return __builtin_ceil(x); }\n",
+"pow": r'''
+static double niat_pw_log(double x) {
+    union { double d; unsigned long long u; } v = { x };
+    int e = 0;
+    if (v.u < (1ULL << 52)) { v.d *= 0x1p54; e = -54; }
+    e += (int)(v.u >> 52) - 1023;
+    v.u = (v.u & ((1ULL << 52) - 1ULL)) | (1023ULL << 52);
+    if (v.d > 1.41421356237309504880) { v.d *= 0.5; e++; }
+    double s = (v.d - 1.0) / (v.d + 1.0), s2 = s * s, sum = 0.0;
+    for (int k = 23; k >= 3; k -= 2) sum = (sum + 1.0 / k) * s2;
+    return e * 6.93147180369123816490e-01
+        + (2.0 * s + 2.0 * s * sum + e * 1.90821492927058770002e-10);
+}
+static double niat_pw_exp(double z) {
+    if (z > 709.782712893384) return __builtin_inf();
+    if (z < -745.2) return 0.0;
+    double k = __builtin_rint(z * 1.44269504088896338700);
+    double r = (z - k * 6.93147180369123816490e-01) - k * 1.90821492927058770002e-10;
+    double p = 1.0;
+    for (int i = 14; i >= 1; i--) p = 1.0 + p * r / i;
+    int n = (int)k, h = n / 2;
+    union { unsigned long long u; double d; } a, b;
+    a.u = (unsigned long long)(1023 + h) << 52;
+    b.u = (unsigned long long)(1023 + n - h) << 52;
+    return p * a.d * b.d;
+}
+static double pow(double x, double y) {
+    if (y == 0.0 || x == 1.0) return 1.0;
+    if (x != x || y != y) return x + y;
+    double ax = __builtin_fabs(x), ay = __builtin_fabs(y), inf = __builtin_inf();
+    if (ay == inf) return ax == 1.0 ? 1.0 : (((ax > 1.0) == (y > 0.0)) ? inf : 0.0);
+    int bulat = __builtin_floor(y) == y;
+    int ganjil = bulat && __builtin_floor(y * 0.5) != y * 0.5;
+    if (x == 0.0 || ax == inf) {
+        double m = ((ax == inf) == (y > 0.0)) ? inf : 0.0;
+        return ganjil ? __builtin_copysign(m, x) : m;
+    }
+    if (x < 0.0 && !bulat) return __builtin_nan("");
+    if (bulat && ay <= 64.0) {
+        double r = 1.0, b = x;
+        for (int n = (int)ay; n; n >>= 1) { if (n & 1) r *= b; b *= b; }
+        double ar = __builtin_fabs(r);
+        if (ar > 1e-300 && ar < 1e300) return y < 0.0 ? 1.0 / r : r;
+    }
+    double r = niat_pw_exp(y * niat_pw_log(ax));
+    return (x < 0.0 && ganjil) ? -r : r;
+}
+''',
+}
+
+
+def _wasm_math_prelude(prog):
+    user, stack = set(), [prog]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (list, tuple)):
+            stack.extend(n)
+        elif hasattr(n, "__dict__"):
+            if isinstance(n, A.FuncDef):
+                user.add(n.name)
+            stack.extend(vars(n).values())
+    return "".join(c for nama, c in _WASM_MATH.items() if nama not in user)

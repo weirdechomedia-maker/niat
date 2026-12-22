@@ -249,7 +249,7 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
     if isinstance(expr, A.Call):
         if expr.name in STR_BUILTINS:
             return "str"
-        if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs", "acak", "clamp", "lerp", "smoothstep"):
+        if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs", "floor", "ceil", "pow", "acak", "clamp", "lerp", "smoothstep"):
             return "double"
         if expr.name == "alloc_f64":
             return "list_double"
@@ -257,8 +257,6 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
             return "list_long"
         if expr.name in ("free_f64", "free_long", "int_of", "acak_seed"):
             return "long"
-        if False:
-            return "double"
         if expr.name in LEN_BUILTINS or expr.name in ("http_listen", "http_dengar", "http_accept", "http_terima", "http_html", "http_json", "http_status", "http_header", "http_404", "http_file", "http_static"):
             return "long"
         sig = funcs.get(expr.name)
@@ -916,6 +914,7 @@ def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tupl
 
 
 def analyze(program: A.Program) -> TypeInfo:
+    _check_arity(program)
     info = TypeInfo()
     func_nodes: List[A.FuncDef] = []
     inferred_list_params: Dict[str, Set[str]] = {}
@@ -1292,3 +1291,33 @@ def analyze(program: A.Program) -> TypeInfo:
             break
 
     return info
+
+
+BUILTIN_ARITY = {
+    "waktu_ms": 0, "acak": 0, "acak_seed": 1,
+    "sin": 1, "cos": 1, "sqrt": 1, "fabs": 1, "round": 1, "floor": 1, "ceil": 1,
+    "pow": 2, "hypot": 2, "fmin": 2, "fmax": 2, "atan2": 2,
+    "clamp": 3, "lerp": 3, "smoothstep": 3,
+}
+
+
+def _walk(node):
+    if isinstance(node, (list, tuple)):
+        for child in node:
+            yield from _walk(child)
+    elif hasattr(node, "__dict__"):
+        yield node
+        for child in vars(node).values():
+            yield from _walk(child)
+
+
+def _check_arity(program):
+    user = {n.name for n in _walk(program) if isinstance(n, A.FuncDef)}
+    for n in _walk(program):
+        if isinstance(n, A.Call) and n.name not in user:
+            want = BUILTIN_ARITY.get(n.name)
+            if want is not None and len(n.args) != want:
+                raise SemanticError(
+                    f"'{n.name}' butuh {want} argumen, diberi {len(n.args)}.",
+                    getattr(n, "line", 1), getattr(n, "col", 1), code="E0008",
+                )
