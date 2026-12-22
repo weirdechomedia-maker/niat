@@ -732,7 +732,7 @@ def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tupl
                 raise SemanticError(f"Variabel '{t}' dipindahkan ('oper') lebih dari sekali dalam satu ekspresi.", ln, cl, code="E0005")
             moved.add(t)
 
-    def check_block(stmts: List[object], moved_in: Set[str], borrows_in: Dict[str, Tuple[str, bool]], released_in: Set[str], borrow_vars_seen: Set[str], non_borrow_assigned: Set[str]) -> Tuple[Set[str], Set[str], bool]:
+    def check_block(stmts: List[object], moved_in: Set[str], borrows_in: Dict[str, Tuple[str, bool]], released_in: Set[str], borrow_vars_seen: Set[str], non_borrow_assigned: Set[str]) -> Tuple[Set[str], Dict[str, Tuple[str, bool]], Set[str], bool]:
         moved = set(moved_in)
         borrows = dict(borrows_in)
         released = set(released_in)
@@ -830,40 +830,45 @@ def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tupl
                 pm = []
                 check_expr(node.value, moved, borrows, released, pm)
                 apply_moves(moved, pm)
-                return moved, released, True
+                return moved, borrows, released, True
             elif isinstance(node, (A.Break, A.Continue)):
-                return moved, released, True
+                return moved, borrows, released, True
             elif isinstance(node, A.If):
                 pm = []
                 check_expr(node.cond, moved, borrows, released, pm)
                 apply_moves(moved, pm)
                 m_outs: List[Set[str]] = []
+                b_outs: List[Dict[str, Tuple[str, bool]]] = []
                 r_outs: List[Set[str]] = []
-                bm, br, bt = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                bm, bb, br, bt = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
                 if not bt:
-                    m_outs.append(bm); r_outs.append(br)
+                    m_outs.append(bm); b_outs.append(bb); r_outs.append(br)
                 for ec, eb in node.elifs:
                     epm: List[Tuple[str, int, int]] = []
                     check_expr(ec, moved, borrows, released, epm)
                     apply_moves(moved, epm)
-                    em, er, et = check_block(eb, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                    em, eb_out, er, et = check_block(eb, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
                     if not et:
-                        m_outs.append(em); r_outs.append(er)
+                        m_outs.append(em); b_outs.append(eb_out); r_outs.append(er)
                 if node.else_body:
-                    em, er, et = check_block(node.else_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                    em, eb_out, er, et = check_block(node.else_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
                     if not et:
-                        m_outs.append(em); r_outs.append(er)
+                        m_outs.append(em); b_outs.append(eb_out); r_outs.append(er)
                 else:
-                    m_outs.append(set(moved)); r_outs.append(set(released))
+                    m_outs.append(set(moved)); b_outs.append(dict(borrows)); r_outs.append(set(released))
                 if not m_outs:
-                    return moved, released, True
+                    return moved, borrows, released, True
                 moved = set().union(*m_outs)
+                merged_b: Dict[str, Tuple[str, bool]] = {}
+                for bo in b_outs:
+                    merged_b.update(bo)
+                borrows = merged_b
                 released = set().union(*r_outs)
             elif isinstance(node, A.While):
                 pm = []
                 check_expr(node.cond, moved, borrows, released, pm)
                 apply_moves(moved, pm)
-                bm, br, _ = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                bm, _, br, _ = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
                 if bm - moved:
                     pm2: List[Tuple[str, int, int]] = []
                     check_expr(node.cond, bm, borrows, br, pm2)
@@ -874,7 +879,7 @@ def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tupl
                 pm = []
                 check_expr(node.count, moved, borrows, released, pm)
                 apply_moves(moved, pm)
-                bm, br, _ = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                bm, _, br, _ = check_block(node.body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
                 if bm - moved:
                     check_block(node.body, bm, borrows, br, borrow_vars_seen, non_borrow_assigned)
                 moved |= bm
@@ -883,28 +888,32 @@ def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tupl
                 pm = []
                 check_expr(node.iterable, moved, borrows, released, pm)
                 apply_moves(moved, pm)
-                bm, br, _ = check_block(node.body, moved - {node.var}, borrows, released - {node.var}, borrow_vars_seen, non_borrow_assigned)
+                bm, _, br, _ = check_block(node.body, moved - {node.var}, borrows, released - {node.var}, borrow_vars_seen, non_borrow_assigned)
                 if (bm - {node.var}) - moved:
                     check_block(node.body, (bm - {node.var}), borrows, br - {node.var}, borrow_vars_seen, non_borrow_assigned)
                 moved |= (bm - {node.var})
                 released |= (br - {node.var})
             elif isinstance(node, A.TryCatch):
-                tm, tr, tt = check_block(node.try_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
-                cm, cr, ct = check_block(node.catch_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
-                outs_m, outs_r = [], []
+                tm, tb, tr, tt = check_block(node.try_body, moved, borrows, released, borrow_vars_seen, non_borrow_assigned)
+                cm, cb, cr, ct = check_block(node.catch_body, moved | tm, borrows, released | tr, borrow_vars_seen, non_borrow_assigned)
+                outs_m, outs_b, outs_r = [], [], []
                 if not tt:
-                    outs_m.append(tm); outs_r.append(tr)
+                    outs_m.append(tm); outs_b.append(tb); outs_r.append(tr)
                 if not ct:
-                    outs_m.append(cm); outs_r.append(cr)
+                    outs_m.append(cm); outs_b.append(cb); outs_r.append(cr)
                 if not outs_m:
-                    return moved, released, True
+                    return moved, borrows, released, True
                 moved = set().union(*outs_m)
+                merged_tb: Dict[str, Tuple[str, bool]] = {}
+                for bo in outs_b:
+                    merged_tb.update(bo)
+                borrows = merged_tb
                 released = set().union(*outs_r)
 
         for k in list(borrows.keys()):
             if k not in outer_borrow_keys:
                 borrows.pop(k, None)
-        return moved, released, False
+        return moved, borrows, released, False
 
     g_bseen: Set[str] = set()
     g_nb: Set[str] = set()
@@ -1306,6 +1315,9 @@ BUILTIN_ARITY = {
     "sin": 1, "cos": 1, "sqrt": 1, "fabs": 1, "round": 1, "floor": 1, "ceil": 1,
     "pow": 2, "cari": 2, "angka": 1, "pisah": 2, "gabung": 2, "hypot": 2, "fmin": 2, "fmax": 2, "atan2": 2,
     "clamp": 3, "lerp": 3, "smoothstep": 3,
+    "rapikan": 1, "trim": 1, "besar": 1, "upper": 1, "kecil": 1, "lower": 1,
+    "ganti": 3, "replace": 3, "baca": 1, "read": 1, "tanya": 1, "input": 1, "argumen": 1,
+    "panjang": 1, "len": 1,
 }
 
 
@@ -1319,13 +1331,16 @@ BUILTIN_FUNGSI = STR_BUILTINS | LEN_BUILTINS | set(BUILTIN_ARITY) | {
 
 
 def _walk(node):
-    if isinstance(node, (list, tuple)):
-        for child in node:
-            yield from _walk(child)
-    elif hasattr(node, "__dict__"):
-        yield node
-        for child in vars(node).values():
-            yield from _walk(child)
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (list, tuple)):
+            for child in reversed(cur):
+                stack.append(child)
+        elif hasattr(cur, "__dict__"):
+            yield cur
+            for child in reversed(list(vars(cur).values())):
+                stack.append(child)
 
 
 def _check_arity(program):
