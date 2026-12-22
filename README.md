@@ -13,11 +13,14 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ---
 
-## Pembaruan Keamanan (Setelah v1.4.1, belum diberi nomor rilis)
+## Pembaruan Keamanan & Tooling (Setelah v1.4.1, belum diberi nomor rilis)
 - **Mode Aman (`--safe`):** *Bounds checking* opt-in untuk akses dan penulisan list lokal/global pada target native C (`--build --safe`) dan freestanding WASM (`--wasm --safe`), plus dukungan `niat_list_push` / `niat_long_list_push` di `WASM_RUNTIME_C` dan auto-inferensi parameter array WASM.
-- **Diagnostik Compiler (`E0003`–`E0007`):** Pemeriksaan aritas fungsi (`E0003`), variabel belum diinisialisasi termasuk cabang `jika`/`lain` (`E0004`), serta format pesan error ala Rust dengan petunjuk `= help:`.
+- **Konstanta Numerik Top-Level & Literal Hex:** Assignment angka tunggal di luar `tugas` (termasuk hex `0x...` dan angka negatif) di-emit sebagai `static const` sehingga langsung terbaca oleh semua fungsi di mode `--wasm` maupun `--build` (aman terhadap *shadowing* parameter/lokal).
+- **Builtin Math & Grafis/Game (Native & WASM 0-import):** Tambahan `acak()`, `acak_seed(s)`, `clamp(v, lo, hi)`, `lerp(a, b, t)`, `smoothstep(e0, e1, x)`, `floor(x)`, `ceil(x)`, dan `pow(x, y)`.
+- **Dev Tooling WASM (`--html`, `--serve`, Inspeksi Export):** Output `--wasm` tanpa `-o` otomatis berekstensi `.wasm` dan mencetak daftar `Exports:` di terminal; `--html` membuat host HTML `<canvas>` siap pakai; `--serve [port]` / `--port` menyalakan dev server lokal dengan MIME `application/wasm` dan `Cache-Control: no-store`.
+- **Diagnostik Compiler (`E0001`–`E0009`):** Pemeriksaan aritas fungsi (`E0003`), variabel belum diinisialisasi (`E0004`), aritas builtin (`E0008`), larangan *shadowing* nama builtin oleh `tugas` (`E0009`), serta saran perbaikan saat salah memakai sintaks *method call* (`obj.fn()`).
 - **Hutang Lite (Opt-in):** Sintaks kepemilikan dan peminjaman (`oper`, `hutang`, `hutang ubah`, `lunas`) dengan pemeriksaan `E0005`–`E0007` di compiler AST (`--build`/`--wasm`) dan aliasing langsung di C/WASM; interpreter Python (`niat.py`) menjalankan sintaksnya tanpa pemeriksaan statis tersebut.
-- **Regression Suite CI:** 52/52 test lolos otomatis di CI (6 suite: `22` parity, `9` wasm, `2` diagnostics, `4` runtime, `8` safety, `7` hutang).
+- **Regression Suite (`pytest`):** 44 test lolos termasuk uji runtime nilai `floor`/`ceil`/`pow`/`clamp`/`lerp`/`smoothstep` langsung di WASM (Node.js) dan tes *end-to-end* `--serve`.
 
 ## Yang Baru di v1.4.1
 - **Runtime & Memory Safety (`niat.py`):** Alokasi heap untuk `niat_concat_ss` & `niat_str_long` (anti-overwrite di loop), guard `NULL` pada `realloc`, serta sinkronisasi penyimpanan `NiatDict` dan nested call.
@@ -100,8 +103,10 @@ python3 niat.py --build examples/bench.nt --legacy
 python3 niat.py --build examples/bench.nt --legacy --keep-c
 
 # 4. Build WebAssembly freestanding (0 import)
-python3 niat.py --wasm program.nt -o program.wasm --keep-c
+python3 niat.py --wasm program.nt                         # output default: program.wasm + daftar Exports
 python3 niat.py --wasm program.nt -o program.wasm --safe
+python3 niat.py --wasm program.nt --html                  # generate program.wasm + host program.html
+python3 niat.py --wasm program.nt --serve 8080            # compile + jalankan dev server WASM lokal
 
 # 5. Jalankan seluruh suite pengujian (52 test)
 python3 tests/test_parity.py
@@ -154,7 +159,7 @@ python3 tests/test_hutang.py
 
 ---
 
-## Mode Aman (`--safe`), Diagnostik (`E0001`–`E0007`) & Hutang Lite
+## Mode Aman (`--safe`), Diagnostik (`E0001`–`E0009`) & Hutang Lite
 
 ### Mode Aman (`--safe`)
 
@@ -168,7 +173,7 @@ python3 niat.py --build program.nt -o program --safe
 python3 niat.py --wasm program.nt -o program.wasm --safe
 ```
 
-### Kode Diagnostik Compiler (`E0001`–`E0007`)
+### Kode Diagnostik Compiler (`E0001`–`E0009`)
 
 Error kompilasi memakai format ala Rust (kode error, path file, baris:kolom, penanda `^`, dan petunjuk `= help:`):
 
@@ -181,6 +186,8 @@ Error kompilasi memakai format ala Rust (kode error, path file, baris:kolom, pen
 | `E0005` | Kepemilikan (`oper`) | *Use-after-move*: variabel dipakai, dihutang, atau di-`oper` ulang setelah dipindahkan (termasuk lintas iterasi loop) sebelum diisi ulang. |
 | `E0006` | Pinjaman (`hutang`) | Menulis lewat pinjaman baca, mengubah/memindahkan pemilik saat sedang dipinjam, membuka `hutang ubah` saat ada pinjaman lain, atau mengakses pemilik saat sedang di-`hutang ubah`. |
 | `E0007` | Siklus hidup (`lunas`) | Memakai atau menghutang ulang setelah `lunas`, memanggil `lunas` pada variabel bukan pinjaman aktif, atau mengembalikan (`kembali`) pinjaman dari fungsi. |
+| `E0008` | Aritas builtin | Jumlah argumen saat memanggil fungsi bawaan (seperti `clamp`, `lerp`, `smoothstep`, `pow`, `sin`, `acak`) tidak sesuai definisinya. |
+| `E0009` | Nama builtin | Mendefinisikan fungsi `tugas` dengan nama yang sama dengan fungsi bawaan (builtin). |
 
 ### Sintaks Hutang Lite (`oper`, `hutang`, `hutang ubah`, `lunas`)
 
@@ -311,7 +318,8 @@ Sejak pembaruan `v1.3.1`, Niat mendukung kompilasi ke **WebAssembly freestanding
 
 ### Fitur Runtime `WASM_RUNTIME_C`
 - **Alokator memori (`alloc_f64` / `free_f64`):** *free-list* 8-byte aligned dengan *coalescing* blok bebas bersebelahan (dan internal `alloc_long` / `free_long`).
-- **Math builtins (tanpa libm):** `sin` / `cos` (Cody-Waite + Horner), `atan2` (konstanta `PI_2` presisi penuh `f64`: `1.57079632679489661923`), `sqrt`, `fabs`, `hypot`, `fmin`, `fmax`, `round`, dan `int_of`.
+- **Math & Grafis builtins (tanpa libm):** `sin` / `cos` (Cody-Waite + Horner), `atan2` (konstanta `PI_2` presisi penuh `f64`: `1.57079632679489661923`), `sqrt`, `fabs`, `hypot`, `fmin`, `fmax`, `round`, `floor`, `ceil`, `pow` (mendukung pangkat negatif, pecahan, dan kasus khusus IEEE-754), `int_of`, `acak` / `acak_seed` (PRNG deterministik), `clamp`, `lerp`, dan `smoothstep`.
+- **Konstanta Top-Level & Dev Tooling:** Konstanta numerik di luar `tugas` otomatis diekspos sebagai `static const` ke seluruh fungsi WASM; flag `--html` membuat host canvas otomatis dan `--serve [port]` menjalankan server preview lokal dengan MIME `application/wasm`.
 
 ### Hasil Validasi `--wasm` (Node.js v22.23.4)
 
