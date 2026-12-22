@@ -1,3 +1,4 @@
+import difflib
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 from . import ast_nodes as A
@@ -1301,6 +1302,15 @@ BUILTIN_ARITY = {
 }
 
 
+BUILTIN_FUNGSI = STR_BUILTINS | LEN_BUILTINS | set(BUILTIN_ARITY) | {
+    "http_listen", "http_dengar", "http_accept", "http_terima", "http_path",
+    "http_html", "http_json", "http_status", "http_header", "http_404",
+    "http_file", "http_static",
+    "int_of", "alloc_f64", "alloc_long", "free_f64", "free_long",
+    "arena_mark", "arena_reset",
+}
+
+
 def _walk(node):
     if isinstance(node, (list, tuple)):
         for child in node:
@@ -1318,8 +1328,17 @@ def _check_arity(program):
                 f"Nama fungsi '{n.name}' sudah dipakai oleh fungsi bawaan (builtin); gunakan nama lain.",
                 getattr(n, "line", 1), getattr(n, "col", 1), code="E0009",
             )
+    user = {n.name for n in _walk(program) if isinstance(n, A.FuncDef)}
+    kenal = user | BUILTIN_FUNGSI
     for n in _walk(program):
         if isinstance(n, A.Call):
+            if n.name not in kenal:
+                mirip = difflib.get_close_matches(n.name, sorted(kenal), n=1)
+                saran = f" Maksudnya '{mirip[0]}'?" if mirip else ""
+                raise SemanticError(
+                    f"Fungsi '{n.name}' tidak dikenal.{saran}",
+                    getattr(n, "line", 1), getattr(n, "col", 1), code="E0010",
+                )
             want = BUILTIN_ARITY.get(n.name)
             if want is not None and len(n.args) != want:
                 raise SemanticError(
