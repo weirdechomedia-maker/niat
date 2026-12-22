@@ -199,7 +199,7 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         if not os.path.exists(clang_bin):
             clang_bin = "clang"
         print(f"[Niat v1.4-AST] Generated {file_c} -> compiling wasm '{label_bin}'...")
-        cmd = [clang_bin, "--target=wasm32", "-O3", "-nostdlib", "-Wl,--no-entry", "-Wl,--export-all", file_c, "-o", out_bin]
+        cmd = [clang_bin, "--target=wasm32", "-mbulk-memory", "-O3", "-nostdlib", "-Wl,--no-entry", "-Wl,--export-all", file_c, "-o", out_bin]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             print("[Niat AST Error] Gagal compile wasm dengan clang:\n" + res.stderr)
