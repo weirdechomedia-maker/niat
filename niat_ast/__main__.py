@@ -198,14 +198,14 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         clang_bin = "/data/data/com.termux/files/usr/bin/clang"
         if not os.path.exists(clang_bin):
             clang_bin = "clang"
-        print(f"[Niat v1.4-AST] Generated {file_c} -> compiling wasm '{label_bin}'...")
+        print(f"[Niat v1.5-AST] Generated {file_c} -> compiling wasm '{label_bin}'...")
         cmd = [clang_bin, "--target=wasm32", "-mbulk-memory", "-O3", "-nostdlib", "-Wl,--no-entry", "-Wl,--export-all", file_c, "-o", out_bin]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             print("[Niat AST Error] Gagal compile wasm dengan clang:\n" + res.stderr)
             sys.exit(1)
     else:
-        print(f"[Niat v1.4-AST] Generated {file_c} -> compiling binary '{label_bin}'...")
+        print(f"[Niat v1.5-AST] Generated {file_c} -> compiling binary '{label_bin}'...")
         gcc_cmd = ["gcc", "-O3", "-march=native", "-flto", "-s", file_c, "-o", out_bin]
         gcc_cmd.append("-lm")
         res = subprocess.run(gcc_cmd, capture_output=True, text=True)
@@ -220,15 +220,15 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         c_status = f"(menyimpan {file_c})"
 
     ukuran = os.path.getsize(out_bin)
-    print(f"[Niat v1.4-AST] Selesai! Ukuran binary '{label_bin}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
+    print(f"[Niat v1.5-AST] Selesai! Ukuran binary '{label_bin}': {ukuran:,} bytes ({ukuran/1024:.1f} KB) {c_status}")
     if wasm:
         exports = _extract_wasm_exports(kode)
         exp_str = ", ".join(f"{nm}({', '.join(ps)})" for nm, ps in exports) or "(tidak ada)"
-        print(f"[Niat v1.4-AST] Exports: {exp_str}")
+        print(f"[Niat v1.5-AST] Exports: {exp_str}")
         html_path = ""
         if html:
             html_path = _write_wasm_html_stub(out_bin, exports)
-            print(f"[Niat v1.4-AST] Generated HTML host: '{html_path}'")
+            print(f"[Niat v1.5-AST] Generated HTML host: '{html_path}'")
         if serve:
             if not html_path:
                 base = out_bin[:-5] if out_bin.endswith(".wasm") else out_bin
@@ -237,7 +237,7 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
                     html_path = cand
                 else:
                     html_path = _write_wasm_html_stub(out_bin, exports)
-                    print(f"[Niat v1.4-AST] Generated HTML host: '{html_path}'")
+                    print(f"[Niat v1.5-AST] Generated HTML host: '{html_path}'")
             _serve_wasm_dir(out_bin, port=port, html_path=html_path)
 
 

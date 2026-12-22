@@ -1,4 +1,4 @@
-# Niat Language (.nt) v1.4.1
+# Niat Language (.nt) v1.5.0
 
 [![Niat CI](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml/badge.svg)](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml)
 
@@ -13,14 +13,15 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ---
 
-## Pembaruan Keamanan & Tooling (Setelah v1.4.1, belum diberi nomor rilis)
+## Yang Baru di v1.5.0
 - **Mode Aman (`--safe`):** *Bounds checking* opt-in untuk akses dan penulisan list lokal/global pada target native C (`--build --safe`) dan freestanding WASM (`--wasm --safe`), plus dukungan `niat_list_push` / `niat_long_list_push` di `WASM_RUNTIME_C` dan auto-inferensi parameter array WASM.
 - **Konstanta Numerik Top-Level & Literal Hex:** Assignment angka tunggal di luar `tugas` (termasuk hex `0x...` dan angka negatif) di-emit sebagai `static const` sehingga langsung terbaca oleh semua fungsi di mode `--wasm` maupun `--build` (aman terhadap *shadowing* parameter/lokal).
 - **Builtin Math & Grafis/Game (Native & WASM 0-import):** Tambahan `acak()`, `acak_seed(s)`, `clamp(v, lo, hi)`, `lerp(a, b, t)`, `smoothstep(e0, e1, x)`, `floor(x)`, `ceil(x)`, dan `pow(x, y)`.
 - **Dev Tooling WASM (`--html`, `--serve`, Inspeksi Export):** Output `--wasm` tanpa `-o` otomatis berekstensi `.wasm` dan mencetak daftar `Exports:` di terminal; `--html` membuat host HTML `<canvas>` siap pakai; `--serve [port]` / `--port` menyalakan dev server lokal dengan MIME `application/wasm` dan `Cache-Control: no-store`.
-- **Diagnostik Compiler (`E0001`–`E0009`):** Pemeriksaan aritas fungsi (`E0003`), variabel belum diinisialisasi (`E0004`), aritas builtin (`E0008`), larangan *shadowing* nama builtin oleh `tugas` (`E0009`), serta saran perbaikan saat salah memakai sintaks *method call* (`obj.fn()`).
+- **Diagnostik Compiler (`E0001`–`E0011`):** Pemeriksaan aritas fungsi (`E0003`), variabel belum diinisialisasi (`E0004`), aritas builtin (`E0008`), larangan *shadowing* nama builtin oleh `tugas` (`E0009`), serta saran perbaikan saat salah memakai sintaks *method call* (`obj.fn()`).
 - **Hutang Lite (Opt-in):** Sintaks kepemilikan dan peminjaman (`oper`, `hutang`, `hutang ubah`, `lunas`) dengan pemeriksaan `E0005`–`E0007` di compiler AST (`--build`/`--wasm`) dan aliasing langsung di C/WASM; interpreter Python (`niat.py`) menjalankan sintaksnya tanpa pemeriksaan statis tersebut.
-- **Regression Suite (`pytest`):** 44 test lolos termasuk uji runtime nilai `floor`/`ceil`/`pow`/`clamp`/`lerp`/`smoothstep` langsung di WASM (Node.js) dan tes *end-to-end* `--serve`.
+- **Stdlib Teks & Konversi (`cari`, `angka`, `pisah`, `gabung`):** Tersedia di interpreter Python dan native C (`--build`) dengan dukungan posisi/pemecahan UTF-8 dan penanganan error `angka()` lewat `coba`/`tangkap`; pemakaian di `--wasm` menghasilkan diagnostik `E0011`.
+- **Regression Suite (`pytest`):** 48 test lolos otomatis di CI (parity, WASM runtime via Node.js, `--serve`, stdlib teks, diagnostik `E0001`–`E0011`, safety `--safe`, dan Hutang Lite).
 
 ## Yang Baru di v1.4.1
 - **Runtime & Memory Safety (`niat.py`):** Alokasi heap untuk `niat_concat_ss` & `niat_str_long` (anti-overwrite di loop), guard `NULL` pada `realloc`, serta sinkronisasi penyimpanan `NiatDict` dan nested call.
@@ -159,7 +160,7 @@ python3 tests/test_hutang.py
 
 ---
 
-## Mode Aman (`--safe`), Diagnostik (`E0001`–`E0009`) & Hutang Lite
+## Mode Aman (`--safe`), Diagnostik (`E0001`–`E0011`) & Hutang Lite
 
 ### Mode Aman (`--safe`)
 
@@ -173,7 +174,7 @@ python3 niat.py --build program.nt -o program --safe
 python3 niat.py --wasm program.nt -o program.wasm --safe
 ```
 
-### Kode Diagnostik Compiler (`E0001`–`E0009`)
+### Kode Diagnostik Compiler (`E0001`–`E0011`)
 
 Error kompilasi memakai format ala Rust (kode error, path file, baris:kolom, penanda `^`, dan petunjuk `= help:`):
 
