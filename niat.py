@@ -238,6 +238,10 @@ def jalankan_niat(kode, cli_args=None):
             }
             return eval(eksp, {"__builtins__": {}, **niat_builtins, **user_fns}, env)
         except Exception:
+            # Gabungan teks + angka, mis. "- Rp " + item (samakan dengan build native)
+            bagian = split_concat_terms(eksp)
+            if len(bagian) > 1 and all(bagian) and any(b.startswith('"') and b.endswith('"') for b in bagian):
+                return "".join(str(evaluasi_ekspresi(b)) for b in bagian)
             return env.get(eksp, eksp)
 
     def format_teks(teks):
