@@ -193,6 +193,14 @@ def jalankan_niat(kode, cli_args=None):
         if m_tanya:
             return input(m_tanya.group(1))
 
+        def _niat_angka(s):
+            s = str(s)
+            if not re.fullmatch(r'\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*', s, re.ASCII):
+                if not _in_try[0]:
+                    print(f"[Niat Error] '{s}' bukan angka.", file=sys.stderr)
+                sys.exit(1)
+            return float(s)
+
         def _niat_baca_file(path):
             path = str(path)
             if not os.path.exists(path):
@@ -244,6 +252,8 @@ def jalankan_niat(kode, cli_args=None):
                 "replace": lambda s, a, b: str(s).replace(str(a), str(b)),
                 "len": len,
                 "panjang": len,
+                "cari": lambda s, k: str(s).find(str(k)),
+                "angka": _niat_angka,
                 "baca": _niat_baca_file,
                 "read": _niat_baca_file,
             }

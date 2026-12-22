@@ -550,6 +550,10 @@ class CCodeGen:
                 s1 = self._emit_to_str(a[1], scope, promoted, rename)
                 s2 = self._emit_to_str(a[2], scope, promoted, rename)
                 return f"niat_str_replace({s0}, {s1}, {s2})"
+            if nm == "cari":
+                return f"niat_cari({self._emit_to_str(a[0], scope, promoted, rename)}, {self._emit_to_str(a[1], scope, promoted, rename)})"
+            if nm == "angka":
+                return f"niat_angka({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in ("baca", "read"):
                 return f"niat_baca({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in ("tanya", "input"):
@@ -860,7 +864,12 @@ WASM_RUNTIME_C = '/* Niat freestanding WebAssembly runtime (no libc / no POSIX) 
 def transpile_ast_to_c(source: str, wasm: bool = False, safe: bool = False) -> str:
     prog = parse(source)
     info = analyze(prog)
+    if wasm:
+        _tolak_di_wasm(prog)
     code = CCodeGen(prog, info, wasm=wasm, safe=safe).generate()
+    if not wasm:
+        tanda = "static char* niat_tanya("
+        code = code.replace(tanda, _TEKS_C + tanda, 1)
     if wasm:
         code = _wasm_math_prelude(prog) + code
     return code
@@ -931,3 +940,42 @@ def _wasm_math_prelude(prog):
                 user.add(n.name)
             stack.extend(vars(n).values())
     return "".join(c for nama, c in _WASM_MATH.items() if nama not in user)
+
+
+_TEKS_C = r'''static long niat_cari(const char* teks, const char* kata) {
+    const char* p = strstr(teks, kata);
+    if (!p) return -1L;
+    long pos = 0;
+    for (const char* q = teks; q < p; q++)
+        if (((unsigned char)*q & 0xC0) != 0x80) pos++;
+    return pos;
+}
+
+static double niat_angka(const char* s) {
+    const char* a = s;
+    while (isspace((unsigned char)*a)) a++;
+    size_t n = strspn(a, "0123456789+-.eE");
+    char* akhir = (char*)a;
+    double v = n ? strtod(a, &akhir) : 0.0;
+    int sah = n && akhir == a + n;
+    const char* sisa = a + n;
+    while (isspace((unsigned char)*sisa)) sisa++;
+    if (!sah || *sisa) {
+        if (_niat_in_try) longjmp(_niat_jmp, 1);
+        fprintf(stderr, "[Niat Error] '%s' bukan angka.\n", s);
+        exit(1);
+    }
+    return v;
+}
+
+'''
+
+
+def _tolak_di_wasm(prog):
+    from .typecheck import SemanticError, _walk
+    for n in _walk(prog):
+        if isinstance(n, A.Call) and n.name in ("cari", "angka"):
+            raise SemanticError(
+                f"'{n.name}' belum didukung di target --wasm.",
+                getattr(n, "line", 1), getattr(n, "col", 1), code="E0011",
+            )

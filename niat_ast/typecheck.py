@@ -250,7 +250,7 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
     if isinstance(expr, A.Call):
         if expr.name in STR_BUILTINS:
             return "str"
-        if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs", "floor", "ceil", "pow", "acak", "clamp", "lerp", "smoothstep"):
+        if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs", "floor", "ceil", "pow", "angka", "acak", "clamp", "lerp", "smoothstep"):
             return "double"
         if expr.name == "alloc_f64":
             return "list_double"
@@ -258,7 +258,7 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
             return "list_long"
         if expr.name in ("free_f64", "free_long", "int_of", "acak_seed"):
             return "long"
-        if expr.name in LEN_BUILTINS or expr.name in ("http_listen", "http_dengar", "http_accept", "http_terima", "http_html", "http_json", "http_status", "http_header", "http_404", "http_file", "http_static"):
+        if expr.name in LEN_BUILTINS or expr.name in ("cari", "http_listen", "http_dengar", "http_accept", "http_terima", "http_html", "http_json", "http_status", "http_header", "http_404", "http_file", "http_static"):
             return "long"
         sig = funcs.get(expr.name)
         if sig and sig.has_return:
@@ -277,8 +277,10 @@ def _infer_param_str_usage(body: List[object], params: Set[str], str_params: Set
                     str_params.add(node.right.name)
             _infer_param_str_usage([node.left, node.right], params, str_params)
         elif isinstance(node, A.Call):
-            if node.name in STR_BUILTINS and node.args and isinstance(node.args[0], A.Var) and node.args[0].name in params:
-                str_params.add(node.args[0].name)
+            if node.name in STR_BUILTINS | {"cari", "angka"}:
+                for arg in node.args[:2 if node.name == "cari" else 1]:
+                    if isinstance(arg, A.Var) and arg.name in params:
+                        str_params.add(arg.name)
             _infer_param_str_usage(node.args, params, str_params)
         elif isinstance(node, A.Assign):
             _infer_param_str_usage([node.value], params, str_params)
@@ -1297,7 +1299,7 @@ def analyze(program: A.Program) -> TypeInfo:
 BUILTIN_ARITY = {
     "waktu_ms": 0, "acak": 0, "acak_seed": 1,
     "sin": 1, "cos": 1, "sqrt": 1, "fabs": 1, "round": 1, "floor": 1, "ceil": 1,
-    "pow": 2, "hypot": 2, "fmin": 2, "fmax": 2, "atan2": 2,
+    "pow": 2, "cari": 2, "angka": 1, "hypot": 2, "fmin": 2, "fmax": 2, "atan2": 2,
     "clamp": 3, "lerp": 3, "smoothstep": 3,
 }
 
