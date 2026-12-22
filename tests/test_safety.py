@@ -182,6 +182,100 @@ tampil total
         assert "E0004" in res.stderr, f"Harusnya E0004:\n{res.stderr}"
     print("PASS uninit_compound_assign_e0004")
 
+
+
+def test_native_safe_param_bounds_check():
+    code_read = """
+tugas ambil(arr, idx)
+    kembali arr[idx]
+selesai
+
+data = [10, 20, 30]
+tampil ambil(data, 1)
+tampil ambil(data, 3)
+"""
+    code_write = """
+tugas ubah_el(arr, idx, val)
+    arr[idx] = val
+selesai
+
+data = [10, 20, 30]
+ubah_el(data, 2, 99)
+tampil data[2]
+ubah_el(data, -1, 7)
+"""
+    with tempfile.TemporaryDirectory() as td:
+        for tag, code, expect_first in (
+            ("read", code_read, "20"),
+            ("write", code_write, "99"),
+        ):
+            nt = os.path.join(td, f"param_{tag}.nt")
+            out = os.path.join(td, f"param_{tag}")
+            with open(nt, "w", encoding="utf-8") as f:
+                f.write(code)
+            res = run([sys.executable, NIAT_PY, "--build", "--safe", nt, "-o", out])
+            assert res.returncode == 0, f"Build --safe ({tag}) gagal:\n{res.stdout}\n{res.stderr}"
+            r = run([out])
+            assert r.returncode != 0, f"Seharusnya OOB exit != 0 ({tag})"
+            assert expect_first in r.stdout, f"Output in-bounds tidak muncul ({tag}): {r.stdout!r}"
+            assert "[NIAT Safe Mode]" in r.stderr, f"Pesan Safe Mode tidak muncul ({tag}): {r.stderr!r}"
+    print("PASS native_safe_param_bounds_check")
+
+
+def test_wasm_safe_param_bounds_check():
+    code = """
+tugas baca_elem(arr, i)
+    kembali arr[i]
+selesai
+
+tugas tulis_elem(arr, i, v)
+    arr[i] = v
+    kembali arr[i]
+selesai
+
+tugas tes_internal(i)
+    lokal = [10.0, 20.0, 30.0]
+    kembali baca_elem(lokal, i)
+selesai
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = os.path.join(td, "param_wasm.nt")
+        wasm = os.path.join(td, "param_wasm.wasm")
+        with open(nt, "w", encoding="utf-8") as f:
+            f.write(code)
+        res = run([sys.executable, NIAT_PY, "--wasm", "--safe", nt, "-o", wasm])
+        assert res.returncode == 0, f"WASM --safe build gagal:\n{res.stdout}\n{res.stderr}"
+        js = f"""
+const fs = require('fs');
+(async () => {{
+  const {{ instance }} = await WebAssembly.instantiate(fs.readFileSync({wasm!r}));
+  const e = instance.exports;
+  // 1. Panggilan internal: panjang logis = 3 (meski kapasitas buffer = 8)
+  if (Math.abs(e.tes_internal(2) - 30.0) > 1e-9) process.exit(2);
+  let t1 = false;
+  try {{ e.tes_internal(3); }} catch (_) {{ t1 = true; }}
+  if (!t1) process.exit(3);
+
+  // 2. Panggilan langsung dari JS lewat alloc_f64(4): ABI tetap (ptr, idx)
+  const ptr = e.alloc_f64(4);
+  const view = new Float64Array(e.memory.buffer, ptr, 4);
+  view[3] = 42.5;
+  if (Math.abs(e.baca_elem(ptr, 3) - 42.5) > 1e-9) process.exit(4);
+  if (Math.abs(e.tulis_elem(ptr, 0, 7.5) - 7.5) > 1e-9) process.exit(5);
+  let t2 = false;
+  try {{ e.baca_elem(ptr, 4); }} catch (_) {{ t2 = true; }}
+  if (!t2) process.exit(6);
+  let t3 = false;
+  try {{ e.tulis_elem(ptr, -1, 1.0); }} catch (_) {{ t3 = true; }}
+  if (!t3) process.exit(7);
+  console.log("WASM_PARAM_BOUNDS_OK");
+}})().catch(err => {{ console.error(err); process.exit(1); }});
+"""
+        r = run(["node", "-e", js])
+        assert r.returncode == 0 and "WASM_PARAM_BOUNDS_OK" in r.stdout, f"Node test gagal:\n{r.stdout}\n{r.stderr}"
+    print("PASS wasm_safe_param_bounds_check")
+
+
 if __name__ == "__main__":
     test_wasm_auto_list_param_inference()
     test_arity_error_e0003()
@@ -192,3 +286,5 @@ if __name__ == "__main__":
     test_init_both_branches_and_early_return_ok()
     test_uninit_compound_assign_e0004()
     print("ALL SAFETY TESTS PASSED (8/8)")
+    test_native_safe_param_bounds_check()
+    test_wasm_safe_param_bounds_check()

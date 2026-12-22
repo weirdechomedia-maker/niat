@@ -246,19 +246,43 @@ class CCodeGen:
             runtime = runtime + '\n#include <sys/stat.h>\n\nstatic const char *niat_mime_type(const char *path) {\n    const char *dot = strrchr(path, \'.\');\n    if (!dot) return "application/octet-stream";\n    if (strcmp(dot, ".html") == 0 || strcmp(dot, ".htm") == 0) return "text/html; charset=utf-8";\n    if (strcmp(dot, ".css") == 0) return "text/css; charset=utf-8";\n    if (strcmp(dot, ".js") == 0 || strcmp(dot, ".mjs") == 0) return "application/javascript; charset=utf-8";\n    if (strcmp(dot, ".json") == 0) return "application/json; charset=utf-8";\n    if (strcmp(dot, ".webmanifest") == 0) return "application/manifest+json; charset=utf-8";\n    if (strcmp(dot, ".wasm") == 0) return "application/wasm";\n    if (strcmp(dot, ".svg") == 0) return "image/svg+xml";\n    if (strcmp(dot, ".png") == 0) return "image/png";\n    if (strcmp(dot, ".jpg") == 0 || strcmp(dot, ".jpeg") == 0) return "image/jpeg";\n    if (strcmp(dot, ".webp") == 0) return "image/webp";\n    if (strcmp(dot, ".ico") == 0) return "image/x-icon";\n    if (strcmp(dot, ".txt") == 0) return "text/plain; charset=utf-8";\n    if (strcmp(dot, ".xml") == 0) return "application/xml; charset=utf-8";\n    return "application/octet-stream";\n}\n\nstatic long niat_http_send_static(long cli, const char *root_dir, const char *req_path) {\n    if (!req_path || req_path[0] == \'\\0\') req_path = "/";\n    if (strstr(req_path, "..")) {\n        return niat_http_send_full(cli, 403, "text/plain", "Forbidden", "");\n    }\n\n    char full[2048];\n    if (strcmp(req_path, "/") == 0) {\n        snprintf(full, sizeof(full), "%s/index.html", root_dir);\n    } else {\n        snprintf(full, sizeof(full), "%s%s", root_dir, req_path);\n    }\n\n    struct stat st;\n    if (stat(full, &st) != 0 || S_ISDIR(st.st_mode)) {\n        // Fallback SPA jika URL tanpa ekstensi file\n        const char *slash = strrchr(req_path, \'/\');\n        const char *base = slash ? slash + 1 : req_path;\n        if (!strchr(base, \'.\')) {\n            snprintf(full, sizeof(full), "%s/index.html", root_dir);\n            if (stat(full, &st) != 0 || S_ISDIR(st.st_mode)) {\n                return niat_http_send_full(cli, 404, "text/html", "<h1>404 Not Found</h1>", "");\n            }\n        } else {\n            return niat_http_send_full(cli, 404, "text/html", "<h1>404 Not Found</h1>", "");\n        }\n    }\n\n    FILE *f = fopen(full, "rb");\n    if (!f) {\n        return niat_http_send_full(cli, 404, "text/html", "<h1>404 Not Found</h1>", "");\n    }\n    fseek(f, 0, SEEK_END);\n    long sz = ftell(f);\n    fseek(f, 0, SEEK_SET);\n    if (sz < 0) {\n        fclose(f);\n        return niat_http_send_full(cli, 500, "text/plain", "Gagal membaca file", "");\n    }\n    char *data = (char *)malloc((size_t)sz + 1);\n    if (!data) {\n        fclose(f);\n        return niat_http_send_full(cli, 500, "text/plain", "Memori tidak cukup", "");\n    }\n    size_t nr = fread(data, 1, (size_t)sz, f);\n    fclose(f);\n\n    const char *mime = niat_mime_type(full);\n    char hdr[512];\n    int hlen = snprintf(\n        hdr, sizeof(hdr),\n        "HTTP/1.1 200 OK\\r\\n"\n        "Content-Type: %s\\r\\n"\n        "Content-Length: %zu\\r\\n"\n        "X-Powered-By: Niat\\r\\n"\n        "Connection: close\\r\\n\\r\\n",\n        mime, nr\n    );\n    if (hlen > 0) {\n        size_t sh = ((size_t)hlen < sizeof(hdr)) ? (size_t)hlen : (sizeof(hdr) - 1);\n        niat_http_send_all((int)cli, hdr, sh);\n    }\n    if (nr > 0) niat_http_send_all((int)cli, data, nr);\n    free(data);\n    close((int)cli);\n    return 0;\n}\n'
         if self.safe:
             if self.wasm:
-                runtime = runtime + '\nstatic inline long niat_bounds_check(long idx, long len, int line) { (void)line; if (idx < 0 || idx >= len) { __builtin_trap(); } return idx; }\n'
+                runtime = runtime + (
+                    '\nstatic inline long niat_bounds_check(long idx, long len, int line) { (void)line; if (idx < 0 || idx >= len) { __builtin_trap(); } return idx; }\n'
+                    'static inline long niat_wasm_ptr_len(const void* ptr, unsigned int elem_size) { if (!ptr || elem_size == 0u) return 0L; const NiatBlock* blk = ((const NiatBlock*)ptr) - 1; return (long)(blk->size / elem_size); }\n'
+                )
             else:
                 runtime = runtime + '\nstatic inline long niat_bounds_check(long idx, long len, int line) { if (idx < 0 || idx >= len) { fprintf(stderr, "[NIAT Safe Mode] Index out of bounds (baris %d): index %ld di luar batas [0..%ld)\\n", line, idx, len); exit(1); } return idx; }\n'
         func_chunks: List[str] = []
         main_stmts: List[object] = []
         func_protos: List[str] = []
 
+        _list_param_types = ("list_double", "list_long", "list_str")
+        self._safe_len_funcs: Set[str] = set()
+
+        def _fmt_psig(sig_obj, with_len: bool) -> str:
+            parts = []
+            for p_nm in sig_obj.params:
+                pt = sig_obj.param_types[p_nm]
+                parts.append(f"{c_type_for(pt)} {p_nm}")
+                if with_len and pt in _list_param_types:
+                    parts.append(f"long {p_nm}_len")
+            return ", ".join(parts)
+
         for stmt in self.program.body:
             if isinstance(stmt, A.FuncDef):
                 sig = self.info.funcs[stmt.name]
                 ret_c = c_type_for(sig.ret_type) if sig.has_return else "void"
-                psig = ", ".join(f"{c_type_for(sig.param_types[p])} {p}" for p in sig.params)
-                func_protos.append(f"{'' if self.wasm else 'static '}{ret_c} {stmt.name}({psig});")
+                has_lp = self.safe and any(sig.param_types[p] in _list_param_types for p in sig.params)
+                if has_lp:
+                    self._safe_len_funcs.add(stmt.name)
+                if has_lp and self.wasm:
+                    psig_int = _fmt_psig(sig, True)
+                    psig_exp = _fmt_psig(sig, False)
+                    func_protos.append(f"static {ret_c} _niat_safe_{stmt.name}({psig_int});")
+                    func_protos.append(f"{ret_c} {stmt.name}({psig_exp});")
+                else:
+                    psig = _fmt_psig(sig, has_lp)
+                    func_protos.append(f"{'' if self.wasm else 'static '}{ret_c} {stmt.name}({psig});")
             else:
                 main_stmts.append(stmt)
 
@@ -266,7 +290,8 @@ class CCodeGen:
             if isinstance(stmt, A.FuncDef):
                 sig = self.info.funcs[stmt.name]
                 ret_c = c_type_for(sig.ret_type) if sig.has_return else "void"
-                psig = ", ".join(f"{c_type_for(sig.param_types[p])} {p}" for p in sig.params)
+                has_lp = stmt.name in self._safe_len_funcs
+                psig = _fmt_psig(sig, has_lp)
                 body_lines: List[str] = []
                 self._cur_params = set(sig.params)
                 self._aliases = {}
@@ -294,7 +319,24 @@ class CCodeGen:
                 )
                 if self._cur_raii_vars and not (stmt.body and isinstance(stmt.body[-1], A.Return)):
                     body_lines.extend(self._emit_raii_frees("    "))
-                func_chunks.append(f"{'' if self.wasm else 'static '}{ret_c} {stmt.name}({psig}) {{\n" + "\n".join(body_lines) + "\n}\n")
+                if has_lp and self.wasm:
+                    func_chunks.append(f"static {ret_c} _niat_safe_{stmt.name}({psig}) {{\n" + "\n".join(body_lines) + "\n}\n")
+                    psig_exp = _fmt_psig(sig, False)
+                    w_args = []
+                    for p_nm in sig.params:
+                        pt = sig.param_types[p_nm]
+                        w_args.append(p_nm)
+                        if pt == "list_double":
+                            w_args.append(f"niat_wasm_ptr_len((const void*){p_nm}, (unsigned int)sizeof(double))")
+                        elif pt == "list_long":
+                            w_args.append(f"niat_wasm_ptr_len((const void*){p_nm}, (unsigned int)sizeof(long))")
+                        elif pt == "list_str":
+                            w_args.append(f"niat_wasm_ptr_len((const void*){p_nm}, (unsigned int)sizeof(char*))")
+                    w_call = f"_niat_safe_{stmt.name}({', '.join(w_args)})"
+                    w_body = f"    {w_call};" if ret_c == "void" else f"    return {w_call};"
+                    func_chunks.append(f"{ret_c} {stmt.name}({psig_exp}) {{\n{w_body}\n}}\n")
+                else:
+                    func_chunks.append(f"{'' if self.wasm else 'static '}{ret_c} {stmt.name}({psig}) {{\n" + "\n".join(body_lines) + "\n}\n")
 
         self._cur_params = set()
         self._aliases = {}
@@ -522,7 +564,7 @@ class CCodeGen:
                     return f"niat_dict_get_int_str(&{te}, (long)({ie}))"
                 ke = self._emit_to_str(expr.index, scope, promoted, rename)
                 return f"niat_dict_get_str(&{te}, {ke})"
-            if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(expr.target, A.Var) and self._aliases.get(expr.target.name, expr.target.name) not in self._cur_params and self._aliases.get(expr.target.name, expr.target.name) not in rename:
+            if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(expr.target, A.Var) and self._aliases.get(expr.target.name, expr.target.name) not in rename:
                 ln = getattr(expr, "line", 0)
                 return f"{te}[niat_bounds_check((long)({ie}), {te}_len, {ln})]"
             return f"{te}[(long)({ie})]"
@@ -679,6 +721,26 @@ class CCodeGen:
                 if a and isinstance(a[0], A.Var) and scope.get(a[0].name) in ("list_long", "list_double", "list_str", "list_empty"):
                     return f"{self._aliases.get(a[0].name, a[0].name)}_len"
                 return f"niat_jumlah({self._emit_to_str(a[0], scope, promoted, rename)})"
+            if self.safe and nm in getattr(self, "_safe_len_funcs", set()):
+                fsig = self.info.funcs[nm]
+                call_args = []
+                for idx_a, arg in enumerate(a):
+                    ce = self._emit_expr(arg, scope, promoted, rename)
+                    call_args.append(ce)
+                    if idx_a < len(fsig.params):
+                        pt = fsig.param_types[fsig.params[idx_a]]
+                        if pt in ("list_double", "list_long", "list_str"):
+                            if isinstance(arg, A.Var):
+                                anm = self._aliases.get(arg.name, arg.name)
+                                if self.wasm and anm in self._cur_unsafe_raii and anm not in self._cur_params:
+                                    esz = "sizeof(double)" if pt == "list_double" else ("sizeof(long)" if pt == "list_long" else "sizeof(char*)")
+                                    call_args.append(f"niat_wasm_ptr_len((const void*){anm}, (unsigned int){esz})")
+                                else:
+                                    call_args.append(f"{anm}_len")
+                            else:
+                                call_args.append("0L")
+                callee = f"_niat_safe_{nm}" if self.wasm else nm
+                return f"{callee}({', '.join(call_args)})"
             c_args = ", ".join(self._emit_expr(arg, scope, promoted, rename) for arg in a)
             return f"{nm}({c_args})"
         raise RuntimeError(f"Ekspresi belum didukung oleh AST codegen: {type(expr).__name__}")
@@ -871,7 +933,7 @@ class CCodeGen:
                         else:
                             out.append(f"{indent}niat_dict_set_num(&{te}, {ke}, (double)({ve}));")
                 else:
-                    if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(node.target, A.Var) and self._aliases.get(node.target.name, node.target.name) not in self._cur_params and self._aliases.get(node.target.name, node.target.name) not in rename:
+                    if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(node.target, A.Var) and self._aliases.get(node.target.name, node.target.name) not in rename:
                         ln = getattr(node, "line", 0)
                         out.append(f"{indent}{te}[niat_bounds_check((long)({ie}), {te}_len, {ln})] {node.op} {ve};")
                     else:

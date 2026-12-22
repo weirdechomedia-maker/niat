@@ -164,7 +164,7 @@ python3 tests/test_hutang.py
 
 ### Mode Aman (`--safe`)
 
-Secara default, build C dan WASM tidak menyisipkan pengecekan batas indeks agar tetap tanpa overhead runtime tambahan. Tambahkan flag `--safe` untuk mengaktifkan *bounds checking* pada akses dan penulisan list lokal/global (saat ini belum mencakup parameter list fungsi: membaca `l[i]` di luar batas lewat parameter tidak dihentikan, walau memakai `--safe`):
+Secara default, build C dan WASM tidak menyisipkan pengecekan batas indeks agar tetap tanpa overhead runtime tambahan. Tambahkan flag `--safe` untuk mengaktifkan *bounds checking* pada akses dan penulisan list lokal, global, maupun parameter list fungsi (termasuk parameter array yang diteruskan dari JavaScript lewat `alloc_f64` pada target WASM):
 
 ```bash
 # Native C: berhenti dengan pesan error + nomor baris file .nt jika indeks di luar batas
