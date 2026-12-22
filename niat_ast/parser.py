@@ -24,7 +24,7 @@ COMP_OPS = {
     "GTE": ">=",
 }
 
-NON_ARG_WORDS = {"dan", "and", "atau", "or", "ke", "to", "di", "in", "kali", "times"}
+NON_ARG_WORDS = {"dan", "and", "atau", "or", "ke", "to", "di", "in", "kali", "times", "sampai"}
 
 
 class ParseError(Exception):
@@ -74,6 +74,34 @@ class Parser:
                 self.cur.line, self.cur.col,
             )
 
+    def parse_rentang(self, kw, var_tok) -> list:
+        # untuk i dari A sampai B (inklusif) diubah menjadi while, aman untuk 'lanjut'
+        self.advance()
+        awal = self.parse_expr()
+        if not self._is_kw("sampai", "to"):
+            raise ParseError("Diharapkan kata kunci 'sampai' atau 'to'", self.cur.line, self.cur.col)
+        self.advance()
+        akhir = self.parse_expr()
+        self.expect_eol()
+        body = self.parse_block(("selesai", "end"))
+        if not self._is_kw("selesai", "end"):
+            raise ParseError("Blok untuk/for belum ditutup dengan selesai/end", kw.line, kw.col)
+        self.advance()
+        self.expect_eol()
+        pos = dict(line=kw.line, col=kw.col)
+        n, batas = f"niat_r{kw.line}_{kw.col}_n", f"niat_r{kw.line}_{kw.col}_akhir"
+        satu = IntLit(value=1, **pos)
+        kepala = [
+            Assign(name=n, op="+=", value=satu, **pos),
+            Assign(name=var_tok.value, op="=", value=Var(name=n, **pos), **pos),
+        ]
+        return [
+            Assign(name=n, op="=", value=BinOp(op="-", left=awal, right=satu, **pos), **pos),
+            Assign(name=batas, op="=", value=akhir, **pos),
+            While(cond=BinOp(op="<", left=Var(name=n, **pos), right=Var(name=batas, **pos), **pos),
+                  body=kepala + body, **pos),
+        ]
+
     def _is_kw(self, *names: str) -> bool:
         return self.cur.kind == "IDENT" and self.cur.value in names
 
@@ -84,7 +112,8 @@ class Parser:
         self.skip_newlines()
         body = []
         while self.cur.kind != "EOF":
-            body.append(self.parse_stmt())
+            stmt = self.parse_stmt()
+            body.extend(stmt if isinstance(stmt, list) else [stmt])
             self.skip_newlines()
         return Program(body=body)
 
@@ -94,7 +123,8 @@ class Parser:
         while self.cur.kind != "EOF":
             if self.cur.kind == "IDENT" and self.cur.value in stop_words and not self._is_assign_ahead():
                 break
-            stmts.append(self.parse_stmt())
+            stmt = self.parse_stmt()
+            stmts.extend(stmt if isinstance(stmt, list) else [stmt])
             self.skip_newlines()
         return stmts
 
@@ -310,6 +340,8 @@ class Parser:
         elif kw.value == "for" and self._is_kw("each"):
             self.advance()
         var_tok = self.expect("IDENT", "Diharapkan nama variabel iterasi")
+        if self._is_kw("dari", "from"):
+            return self.parse_rentang(kw, var_tok)
         if not self._is_kw("di", "in"):
             raise ParseError("Diharapkan kata kunci 'di' atau 'in'", self.cur.line, self.cur.col)
         self.advance()

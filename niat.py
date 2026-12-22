@@ -112,9 +112,24 @@ class NiatBreak(Exception):
 class NiatContinue(Exception):
     pass
 
+def ubah_rentang(kode):
+    """untuk i dari A sampai B  ->  bentuk 'selama' untuk interpreter."""
+    pola = re.compile(r'^(\s*)(?:untuk|for)\s+(\w+)\s+(?:dari|from)\s+(.+?)\s+(?:sampai|to)\s+(.+?)\s*$')
+    hasil = []
+    for nomor, baris in enumerate(kode.splitlines()):
+        m = pola.match(baris)
+        if not m:
+            hasil.append(baris)
+            continue
+        ind, var, awal, akhir = m.groups()
+        n, batas = f"niat_r{nomor}_n", f"niat_r{nomor}_akhir"
+        hasil += [f"{ind}{n} = ({awal}) - 1", f"{ind}{batas} = {akhir}",
+                  f"{ind}selama {n} < {batas}", f"{ind}{n} += 1", f"{ind}{var} = {n}"]
+    return "\n".join(hasil)
+
 def jalankan_niat(kode, cli_args=None):
     borrow_aliases = {}
-    kode = normalisasi_bilingual(kode)
+    kode = ubah_rentang(normalisasi_bilingual(kode))
     env = {"args": list(cli_args or []), "jumlah_arg": len(cli_args or [])}
     _in_try = [False]
     fungsi = {}
