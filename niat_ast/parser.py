@@ -108,6 +108,23 @@ class Parser:
     def _is_assign_ahead(self) -> bool:
         return self.peek(1).kind in ASSIGN_OPS
 
+    def _is_append_stmt(self) -> bool:
+        if self.peek(1).kind != "LPAREN":
+            return True
+        k = 1
+        depth = 0
+        while True:
+            t = self.peek(k)
+            if t.kind == "EOF" or (t.kind == "NEWLINE" and depth == 0):
+                return False
+            if t.kind in ("LPAREN", "LBRACK", "LBRACE"):
+                depth += 1
+            elif t.kind in ("RPAREN", "RBRACK", "RBRACE"):
+                depth = max(0, depth - 1)
+            elif depth == 0 and t.kind == "IDENT" and t.value in ("ke", "to"):
+                return True
+            k += 1
+
     def parse_program(self) -> Program:
         self.skip_newlines()
         body = []
@@ -140,7 +157,7 @@ class Parser:
                 return self.parse_print()
             if w in ("simpan", "save"):
                 return self.parse_save()
-            if w in ("tambah", "append", "push"):
+            if w in ("tambah", "append", "push") and self._is_append_stmt():
                 return self.parse_append()
             if w in ("jalankan", "exec"):
                 return self.parse_exec()
