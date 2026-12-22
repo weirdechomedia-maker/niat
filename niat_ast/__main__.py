@@ -121,7 +121,40 @@ loadWasm(WASM_URL).then((instance) => {{
         f.write(html)
     return html_path
 
-def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False, safe: bool = False, html: bool = False):
+
+def _serve_wasm_dir(wasm_out_path: str, port: int = 8080, html_path: str = ""):
+    import functools
+    import http.server
+    import socketserver
+
+    serve_dir = os.path.dirname(os.path.abspath(wasm_out_path)) or "."
+    html_name = os.path.basename(html_path) if html_path else ""
+
+    class NiatWasmHandler(http.server.SimpleHTTPRequestHandler):
+        extensions_map = {
+            **http.server.SimpleHTTPRequestHandler.extensions_map,
+            ".wasm": "application/wasm",
+            ".js": "application/javascript",
+            ".mjs": "application/javascript",
+        }
+
+        def end_headers(self):
+            self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+
+    class ReusableTCPServer(socketserver.TCPServer):
+        allow_reuse_address = True
+
+    handler = functools.partial(NiatWasmHandler, directory=serve_dir)
+    url = f"http://127.0.0.1:{port}/{html_name}" if html_name else f"http://127.0.0.1:{port}/"
+    print(f"[Niat Dev Server] Melayani '{serve_dir}' di {url} (Ctrl+C untuk berhenti)", flush=True)
+    with ReusableTCPServer(("127.0.0.1", port), handler) as httpd:
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\n[Niat Dev Server] Dihentikan.", flush=True)
+
+def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool = False, safe: bool = False, html: bool = False, serve: bool = False, port: int = 8080):
     kode = load_source_with_imports(file_nt)
     if output:
         out_bin = os.path.abspath(output)
@@ -192,9 +225,20 @@ def build_ast(file_nt: str, keep_c: bool = False, output: str = "", wasm: bool =
         exports = _extract_wasm_exports(kode)
         exp_str = ", ".join(f"{nm}({', '.join(ps)})" for nm, ps in exports) or "(tidak ada)"
         print(f"[Niat v1.4-AST] Exports: {exp_str}")
+        html_path = ""
         if html:
             html_path = _write_wasm_html_stub(out_bin, exports)
             print(f"[Niat v1.4-AST] Generated HTML host: '{html_path}'")
+        if serve:
+            if not html_path:
+                base = out_bin[:-5] if out_bin.endswith(".wasm") else out_bin
+                cand = base + ".html"
+                if os.path.exists(cand):
+                    html_path = cand
+                else:
+                    html_path = _write_wasm_html_stub(out_bin, exports)
+                    print(f"[Niat v1.4-AST] Generated HTML host: '{html_path}'")
+            _serve_wasm_dir(out_bin, port=port, html_path=html_path)
 
 
 def main():

@@ -249,7 +249,7 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
     if isinstance(expr, A.Call):
         if expr.name in STR_BUILTINS:
             return "str"
-        if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs", "acak", "clamp"):
+        if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs", "acak", "clamp", "lerp", "smoothstep"):
             return "double"
         if expr.name == "alloc_f64":
             return "list_double"
