@@ -7,6 +7,7 @@
     { "name": "string.quoted.double.niat", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape.niat", "match": "\\\\." }] },
     { "name": "constant.numeric.niat", "match": "\\b[0-9]+(\\.[0-9]+)?\\b" },
     { "name": "keyword.control.niat", "match": "\\b(jika|lain|selesai|selama|ulangi|kali|untuk setiap|di|berhenti|lanjut|tugas|kembali|coba|tangkap|impor|if|else|end|while|repeat|for each|break|continue|def|func|return|try|except|catch|import)\\b" },
+    { "name": "storage.modifier.ownership.niat", "match": "\\b(hutang ubah|hutang|oper|lunas|borrow mut|borrow|move|release)\\b" },
     { "name": "support.function.builtin.niat", "match": "\\b(tampil|tanya|baca|simpan|tambah|ke|panjang|jumlah dari|jumlah_arg|argumen|jalankan|rapikan|besar|kecil|ganti|print|input|read|save|append|push|exec|trim|upper|lower|replace)\\b" }
   ]
 }

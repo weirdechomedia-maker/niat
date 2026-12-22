@@ -144,10 +144,10 @@ python3 tests/test_hutang.py
 | Huruf kecil (v1.2) | `kecil(teks)` | `lower(teks)` |
 | Ganti teks (v1.2) | `ganti(teks, "a", "b")` | `replace(teks, "a", "b")` |
 | Perintah shell (v1.2) | `jalankan "uname -srm"` | `exec "uname -srm"` |
-| Pindah kepemilikan | `b = oper a` | — *(belum ada alias EN)* |
-| Pinjam baca | `r = hutang a` | — *(belum ada alias EN)* |
-| Pinjam tulis eksklusif | `w = hutang ubah a` | — *(belum ada alias EN)* |
-| Akhiri pinjaman | `lunas r` | — *(belum ada alias EN)* |
+| Pindah kepemilikan | `b = oper a` | `b = move a` |
+| Pinjam baca | `r = hutang a` | `r = borrow a` |
+| Pinjam tulis eksklusif | `w = hutang ubah a` | `w = borrow mut a` |
+| Akhiri pinjaman | `lunas r` | `release r` |
 
 ---
 
@@ -156,7 +156,7 @@ python3 tests/test_hutang.py
 - **List dinamis (angka & teks):** `keranjang = []`, `menu = ["Kopi", "Teh"]`, `tambah "Roti" ke menu`, `panjang(menu)`, `jumlah dari keranjang`
 - **Dictionary:** `barang = {"nama": "Kopi Susu", "harga": 18000}`, akses dengan `barang["nama"]`
 - **Argumen CLI:** `jumlah_arg` dan `argumen(0)`
-- **Auto-free & Auto-clean:** Alokasi memori list dinamis di lingkup utama otomatis dibersihkan saat program selesai (`free()`), dan file `.c` sementara otomatis dihapus setelah compile (kecuali pakai `--keep-c`). *Auto-free* (RAII) per-blok untuk `list`/`dict` lokal di dalam fungsi belum diterapkan.
+- **Auto-free (RAII) & Auto-clean:** Alokasi memori `list` dan `dict` lokal (di `main` maupun di dalam `tugas`, termasuk sebelum `kembali`) otomatis dibersihkan (`free()`/`niat_dict_free()` di C, `niat_free()` di WASM), `oper`/`move` serta *reassignment* membebaskan buffer lama, dan penugasan biasa `salinan = data` melakukan *deep copy* otomatis agar bebas *dangling pointer* dan *double-free*. File `.c` sementara juga otomatis dihapus setelah compile (kecuali pakai `--keep-c`).
 
 ---
 
@@ -234,10 +234,10 @@ tampil cadangan[0]
 **Batasan saat ini:**
 
 - Pemeriksaan `hutang` berlaku dalam cakupan satu fungsi atau top-level (*intra-procedural*), dan belum memiliki kontrak pinjaman di signature parameter `tugas`.
-- Pengalihan nama lewat penugasan biasa (`alias = data`) belum dilacak. Setelah `oper data`, membaca lewat `alias` tidak memicu `E0005`: tanpa `--safe`, hasilnya bisa membaca data yang sudah dipindahkan atau menjadi *dangling pointer* bila pemilik baru melakukan `realloc`; dengan `--safe`, program berhenti dengan pesan *index out of bounds*.
+- Penugasan biasa pada `list`/`dict` (`salinan = data`) melakukan *deep copy* otomatis (*value semantics* dengan paritas Python/C/WASM), bukan alias; gunakan `oper`/`move` atau `hutang`/`borrow` bila menginginkan *zero-copy*.
 - Belum mendukung pinjaman per elemen (`hutang a[0]`) maupun *re-borrow* berantai (`r2 = hutang r1` ditolak `E0006`).
 - `lunas` yang hanya dipanggil di salah satu cabang `jika` dapat menyisakan status pinjaman aktif di luar cabang.
-- Belum ada *auto-free* (RAII) otomatis untuk `list`/`dict` lokal di dalam fungsi, dan `dst = oper src` pada list memindahkan pointer secara *shallow* tanpa `free()` buffer lama bila `dst` sudah memegang list lain.
+- *Auto-free* (RAII) sudah aktif untuk `list`/`dict` lokal di fungsi dan `main` (termasuk pembebasan buffer lama pada `oper`/`move` dan *reassignment*); pointer manual (`alloc_f64`/`alloc_long`) dan parameter fungsi tetap dikelola pemanggil.
 - Pemeriksaan statis `E0003`–`E0007` hanya aktif pada compiler AST (`--build` / `--wasm`), bukan pada mode interpreter Python (`python3 niat.py file.nt`) atau `--legacy`.
 - Karena itu, Hutang Lite bukan pengganti penuh *borrow checker* Rust: fitur ini menangkap kesalahan umum, bukan semua kesalahan.
 
