@@ -1312,9 +1312,14 @@ def _walk(node):
 
 
 def _check_arity(program):
-    user = {n.name for n in _walk(program) if isinstance(n, A.FuncDef)}
     for n in _walk(program):
-        if isinstance(n, A.Call) and n.name not in user:
+        if isinstance(n, A.FuncDef) and n.name in BUILTIN_ARITY:
+            raise SemanticError(
+                f"Nama fungsi '{n.name}' sudah dipakai oleh fungsi bawaan (builtin); gunakan nama lain.",
+                getattr(n, "line", 1), getattr(n, "col", 1), code="E0009",
+            )
+    for n in _walk(program):
+        if isinstance(n, A.Call):
             want = BUILTIN_ARITY.get(n.name)
             if want is not None and len(n.args) != want:
                 raise SemanticError(
