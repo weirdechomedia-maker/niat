@@ -554,6 +554,19 @@ class CCodeGen:
                 return f"niat_cari({self._emit_to_str(a[0], scope, promoted, rename)}, {self._emit_to_str(a[1], scope, promoted, rename)})"
             if nm == "angka":
                 return f"niat_angka({self._emit_to_str(a[0], scope, promoted, rename)})"
+            if nm == "gabung":
+                sep = self._emit_to_str(a[1], scope, promoted, rename)
+                if isinstance(a[0], A.Var):
+                    lname = self._aliases.get(a[0].name, a[0].name)
+                    lt = scope.get(lname, "list_str")
+                    if lt == "list_empty":
+                        return '"\""'.replace('\\"', '')
+                    if lt == "list_long":
+                        return f"niat_gabung_long({lname}, {lname}_len, {sep})"
+                    if lt == "list_double":
+                        return f"niat_gabung_double({lname}, {lname}_len, {sep})"
+                    return f"niat_gabung_str({lname}, {lname}_len, {sep})"
+                raise RuntimeError("Argumen pertama gabung() harus berupa variabel list.")
             if nm in ("baca", "read"):
                 return f"niat_baca({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in ("tanya", "input"):
@@ -663,6 +676,10 @@ class CCodeGen:
                             if self._expr_type(it, scope, rename) == "str":
                                 ve = f"niat_str_to_double({ve})"
                             out.append(f"{indent}niat_list_push(&{name}, &{name}_len, &{name}_cap, (double)({ve}));")
+                elif isinstance(node.value, A.Call) and node.value.name == "pisah" and node.op == "=":
+                    s0 = self._emit_to_str(node.value.args[0], scope, promoted, rename)
+                    s1 = self._emit_to_str(node.value.args[1], scope, promoted, rename)
+                    out.append(f"{indent}{name} = niat_pisah({s0}, {s1}, &{name}_len, &{name}_cap);")
                 elif isinstance(node.value, A.DictLit) and node.op == "=":
                     out.append(f"{indent}{name} = niat_dict_new();")
                     for k, v in node.value.pairs:
@@ -968,13 +985,118 @@ static double niat_angka(const char* s) {
     return v;
 }
 
+static void _niat_pisah_push(char*** arr, long* len, long* cap, const char* val) {
+    if (*len >= *cap) {
+        *cap = (*cap == 0) ? 8 : (*cap * 2);
+        *arr = (char**)realloc(*arr, (size_t)(*cap) * sizeof(char*));
+        if (!*arr) exit(1);
+    }
+    (*arr)[(*len)++] = strdup(val);
+}
+
+static char** niat_pisah(const char* teks, const char* sep, long* out_len, long* out_cap) {
+    char** arr = NULL;
+    long len = 0, cap = 0;
+    size_t slen = strlen(sep);
+    if (slen == 0) {
+        const char* p = teks;
+        while (*p) {
+            size_t clen = 1;
+            while (p[clen] && ((unsigned char)p[clen] & 0xC0) == 0x80) clen++;
+            char* part = (char*)malloc(clen + 1);
+            if (!part) exit(1);
+            memcpy(part, p, clen);
+            part[clen] = '\0';
+            _niat_pisah_push(&arr, &len, &cap, part);
+            free(part);
+            p += clen;
+        }
+    } else {
+        const char* p = teks;
+        const char* f;
+        while ((f = strstr(p, sep)) != NULL) {
+            size_t plen = (size_t)(f - p);
+            char* part = (char*)malloc(plen + 1);
+            if (!part) exit(1);
+            memcpy(part, p, plen);
+            part[plen] = '\0';
+            _niat_pisah_push(&arr, &len, &cap, part);
+            free(part);
+            p = f + slen;
+        }
+        _niat_pisah_push(&arr, &len, &cap, p);
+    }
+    *out_len = len;
+    *out_cap = cap;
+    return arr;
+}
+
+static void _niat_buf_append(char** buf, size_t* len, size_t* cap, const char* s, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t nc = (*cap == 0) ? 64 : *cap;
+        while (nc < *len + n + 1) nc *= 2;
+        *buf = (char*)realloc(*buf, nc);
+        if (!*buf) exit(1);
+        *cap = nc;
+    }
+    memcpy(*buf + *len, s, n);
+    *len += n;
+    (*buf)[*len] = '\0';
+}
+
+static char* niat_gabung_str(char** arr, long len, const char* sep) {
+    char* out = (char*)malloc(1);
+    if (!out) exit(1);
+    out[0] = '\0';
+    size_t olen = 0, ocap = 1, slen = strlen(sep);
+    for (long i = 0; i < len; i++) {
+        const char* s = arr[i] ? arr[i] : "";
+        _niat_buf_append(&out, &olen, &ocap, s, strlen(s));
+        if (i + 1 < len && slen > 0) _niat_buf_append(&out, &olen, &ocap, sep, slen);
+    }
+    return out;
+}
+
+static char* niat_gabung_long(long* arr, long len, const char* sep) {
+    char* out = (char*)malloc(1);
+    if (!out) exit(1);
+    out[0] = '\0';
+    size_t olen = 0, ocap = 1, slen = strlen(sep);
+    char tmp[64];
+    for (long i = 0; i < len; i++) {
+        int n = snprintf(tmp, sizeof(tmp), "%ld", arr[i]);
+        _niat_buf_append(&out, &olen, &ocap, tmp, (size_t)n);
+        if (i + 1 < len && slen > 0) _niat_buf_append(&out, &olen, &ocap, sep, slen);
+    }
+    return out;
+}
+
+static char* niat_gabung_double(double* arr, long len, const char* sep) {
+    char* out = (char*)malloc(1);
+    if (!out) exit(1);
+    out[0] = '\0';
+    size_t olen = 0, ocap = 1, slen = strlen(sep);
+    char tmp[64];
+    for (long i = 0; i < len; i++) {
+        int n = snprintf(tmp, sizeof(tmp), "%.15g", arr[i]);
+        if (isfinite(arr[i]) && !strchr(tmp, '.') && !strchr(tmp, 'e') && !strchr(tmp, 'E')) {
+            tmp[n++] = '.';
+            tmp[n++] = '0';
+            tmp[n] = '\0';
+        }
+        _niat_buf_append(&out, &olen, &ocap, tmp, (size_t)n);
+        if (i + 1 < len && slen > 0) _niat_buf_append(&out, &olen, &ocap, sep, slen);
+    }
+    return out;
+}
+
 '''
 
 
 def _tolak_di_wasm(prog):
     from .typecheck import SemanticError, _walk
     for n in _walk(prog):
-        if isinstance(n, A.Call) and n.name in ("cari", "angka"):
+        if isinstance(n, A.Call) and n.name in ("cari", "angka", "pisah", "gabung"):
             raise SemanticError(
                 f"'{n.name}' belum didukung di target --wasm.",
                 getattr(n, "line", 1), getattr(n, "col", 1), code="E0011",

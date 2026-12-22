@@ -248,7 +248,9 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
             return "double"
         return "unknown"
     if isinstance(expr, A.Call):
-        if expr.name in STR_BUILTINS:
+        if expr.name == "pisah":
+            return "list_str"
+        if expr.name in STR_BUILTINS or expr.name == "gabung":
             return "str"
         if expr.name in ("waktu_ms", "sin", "cos", "round", "hypot", "fmin", "fmax", "atan2", "sqrt", "fabs", "floor", "ceil", "pow", "angka", "acak", "clamp", "lerp", "smoothstep"):
             return "double"
@@ -277,10 +279,13 @@ def _infer_param_str_usage(body: List[object], params: Set[str], str_params: Set
                     str_params.add(node.right.name)
             _infer_param_str_usage([node.left, node.right], params, str_params)
         elif isinstance(node, A.Call):
-            if node.name in STR_BUILTINS | {"cari", "angka"}:
-                for arg in node.args[:2 if node.name == "cari" else 1]:
+            if node.name in STR_BUILTINS | {"cari", "angka", "pisah"}:
+                for arg in node.args[:2 if node.name in ("cari", "pisah") else 1]:
                     if isinstance(arg, A.Var) and arg.name in params:
                         str_params.add(arg.name)
+            if node.name == "gabung" and len(node.args) >= 2:
+                if isinstance(node.args[1], A.Var) and node.args[1].name in params:
+                    str_params.add(node.args[1].name)
             _infer_param_str_usage(node.args, params, str_params)
         elif isinstance(node, A.Assign):
             _infer_param_str_usage([node.value], params, str_params)
@@ -1299,7 +1304,7 @@ def analyze(program: A.Program) -> TypeInfo:
 BUILTIN_ARITY = {
     "waktu_ms": 0, "acak": 0, "acak_seed": 1,
     "sin": 1, "cos": 1, "sqrt": 1, "fabs": 1, "round": 1, "floor": 1, "ceil": 1,
-    "pow": 2, "cari": 2, "angka": 1, "hypot": 2, "fmin": 2, "fmax": 2, "atan2": 2,
+    "pow": 2, "cari": 2, "angka": 1, "pisah": 2, "gabung": 2, "hypot": 2, "fmin": 2, "fmax": 2, "atan2": 2,
     "clamp": 3, "lerp": 3, "smoothstep": 3,
 }
 

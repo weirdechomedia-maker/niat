@@ -42,3 +42,52 @@ def test_cari_dan_angka(tmp_path):
     assert r.stdout == HARAP, r.stdout + r.stderr
     r = jalan([sys.executable, niat, "--wasm", str(f)], tmp_path)
     assert r.returncode != 0 and "E0011" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+PROGRAM_PG = """bagian = pisah("apel,jeruk,mangga", ",")
+tampil panjang(bagian)
+tampil bagian[1]
+tampil gabung(bagian, " - ")
+
+kosong = pisah("a,,b", ",")
+tampil panjang(kosong)
+tampil gabung(kosong, "|")
+
+huruf = pisah("é-a", "")
+tampil panjang(huruf)
+tampil gabung(huruf, ".")
+
+angka_int = [1, 2, 3]
+tampil gabung(angka_int, ", ")
+
+angka_flt = [1.5, 2.0, 3.25]
+tampil gabung(angka_flt, ";")
+
+i = 0
+selama i < panjang(bagian)
+    tampil ">" + bagian[i]
+    i += 1
+selesai
+"""
+HARAP_PG = (
+    "3\njeruk\napel - jeruk - mangga\n"
+    "3\na||b\n"
+    "3\né.-.a\n"
+    "1, 2, 3\n"
+    "1.5;2.0;3.25\n"
+    ">apel\n>jeruk\n>mangga\n"
+)
+
+
+def test_pisah_dan_gabung(tmp_path):
+    f = tmp_path / "pg.nt"
+    f.write_text(PROGRAM_PG, encoding="utf-8")
+    niat = os.path.join(ROOT, "niat.py")
+    r = jalan([sys.executable, niat, str(f)], tmp_path)
+    assert r.stdout == HARAP_PG, r.stdout + r.stderr
+    r = jalan([sys.executable, niat, "--build", str(f), "-o", str(tmp_path / "pg")], tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = jalan([str(tmp_path / "pg")], tmp_path)
+    assert r.stdout == HARAP_PG, r.stdout + r.stderr
+    r = jalan([sys.executable, niat, "--wasm", str(f)], tmp_path)
+    assert r.returncode != 0 and "E0011" in r.stdout + r.stderr, r.stdout + r.stderr

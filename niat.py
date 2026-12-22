@@ -254,6 +254,8 @@ def jalankan_niat(kode, cli_args=None):
                 "panjang": len,
                 "cari": lambda s, k: str(s).find(str(k)),
                 "angka": _niat_angka,
+                "pisah": lambda s, sep: list(str(s)) if str(sep) == "" else str(s).split(str(sep)),
+                "gabung": lambda lst, sep: str(sep).join(str(x) for x in lst),
                 "baca": _niat_baca_file,
                 "read": _niat_baca_file,
             }
