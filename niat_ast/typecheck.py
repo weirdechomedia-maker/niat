@@ -60,6 +60,8 @@ class TypeInfo:
     global_summed_lists: Set[str] = field(default_factory=set)
     funcs: Dict[str, FuncSig] = field(default_factory=dict)
     foreach_elem_types: Dict[int, str] = field(default_factory=dict)
+    top_consts: Dict[str, Tuple[str, str]] = field(default_factory=dict)
+    func_assigned_vars: Dict[str, Set[str]] = field(default_factory=dict)
     global_pure_borrows: Set[str] = field(default_factory=set)
     func_pure_borrows: Dict[str, Set[str]] = field(default_factory=dict)
 
@@ -352,7 +354,111 @@ def _infer_param_list_usage(body: List[object], params: Set[str], list_params: S
             _infer_param_list_usage([node.expr], params, list_params)
 
 
-def _check_definite_init(main_stmts: List[object], func_nodes: List[A.FuncDef]):
+def _collect_assigned_and_mutated(stmts: List[object], assign_counts: Dict[str, int], mutated: Set[str]):
+    def scan_expr(e):
+        if e is None:
+            return
+        if isinstance(e, A.Move):
+            mutated.add(e.target)
+        elif isinstance(e, A.Borrow):
+            mutated.add(e.target)
+        elif isinstance(e, A.BinOp):
+            scan_expr(e.left)
+            scan_expr(e.right)
+        elif isinstance(e, A.UnaryOp):
+            scan_expr(e.operand)
+        elif isinstance(e, A.Index):
+            scan_expr(e.target)
+            scan_expr(e.index)
+        elif isinstance(e, A.Call):
+            for a in e.args:
+                scan_expr(a)
+        elif isinstance(e, A.ListLit):
+            for it in e.items:
+                scan_expr(it)
+        elif isinstance(e, A.DictLit):
+            for k, v in e.pairs:
+                scan_expr(k)
+                scan_expr(v)
+
+    for node in stmts:
+        if isinstance(node, A.Assign):
+            assign_counts[node.name] = assign_counts.get(node.name, 0) + 1
+            if node.op != "=":
+                mutated.add(node.name)
+            scan_expr(node.value)
+        elif isinstance(node, A.IndexAssign):
+            scan_expr(node.target)
+            scan_expr(node.index)
+            scan_expr(node.value)
+        elif isinstance(node, A.Append):
+            scan_expr(node.target)
+            scan_expr(node.value)
+        elif isinstance(node, A.Print):
+            for a in node.args:
+                scan_expr(a)
+        elif isinstance(node, A.Save):
+            scan_expr(node.path)
+            scan_expr(node.value)
+        elif isinstance(node, A.Exec):
+            scan_expr(node.cmd)
+        elif isinstance(node, A.ExprStmt):
+            scan_expr(node.expr)
+        elif isinstance(node, A.Return):
+            scan_expr(node.value)
+        elif isinstance(node, A.If):
+            scan_expr(node.cond)
+            _collect_assigned_and_mutated(node.body, assign_counts, mutated)
+            for c, b in getattr(node, "elif_branches", []):
+                scan_expr(c)
+                _collect_assigned_and_mutated(b, assign_counts, mutated)
+            _collect_assigned_and_mutated(node.else_body, assign_counts, mutated)
+        elif isinstance(node, A.While):
+            scan_expr(node.cond)
+            _collect_assigned_and_mutated(node.body, assign_counts, mutated)
+        elif isinstance(node, A.Repeat):
+            scan_expr(node.count)
+            _collect_assigned_and_mutated(node.body, assign_counts, mutated)
+        elif isinstance(node, A.ForEach):
+            scan_expr(node.iterable)
+            mutated.add(node.var)
+            _collect_assigned_and_mutated(node.body, assign_counts, mutated)
+        elif isinstance(node, A.TryCatch):
+            _collect_assigned_and_mutated(node.try_body, assign_counts, mutated)
+            if node.err_var:
+                mutated.add(node.err_var)
+            _collect_assigned_and_mutated(node.catch_body, assign_counts, mutated)
+
+
+def _extract_numeric_const(expr) -> Optional[Tuple[str, str]]:
+    if isinstance(expr, A.IntLit):
+        return ("long", f"{expr.value}L")
+    if isinstance(expr, A.FloatLit):
+        return ("double", expr.raw)
+    if isinstance(expr, A.UnaryOp) and expr.op in ("-", "+"):
+        sign = "-" if expr.op == "-" else ""
+        if isinstance(expr.operand, A.IntLit):
+            return ("long", f"{sign}{expr.operand.value}L")
+        if isinstance(expr.operand, A.FloatLit):
+            return ("double", f"{sign}{expr.operand.raw}")
+    return None
+
+
+def _collect_top_consts(main_stmts: List[object]) -> Dict[str, Tuple[str, str]]:
+    counts: Dict[str, int] = {}
+    mutated: Set[str] = set()
+    _collect_assigned_and_mutated(main_stmts, counts, mutated)
+    consts: Dict[str, Tuple[str, str]] = {}
+    for node in main_stmts:
+        if isinstance(node, A.Assign) and node.op == "=":
+            if counts.get(node.name, 0) == 1 and node.name not in mutated:
+                lit = _extract_numeric_const(node.value)
+                if lit is not None:
+                    consts[node.name] = lit
+    return consts
+
+
+def _check_definite_init(main_stmts: List[object], func_nodes: List[A.FuncDef], top_consts: Optional[Set[str]] = None):
     def check_expr(expr, inited: Set[str]):
         if expr is None:
             return
@@ -483,8 +589,9 @@ def _check_definite_init(main_stmts: List[object], func_nodes: List[A.FuncDef]):
         return cur, False
 
     check_stmts(main_stmts, set())
+    const_set = top_consts or set()
     for fn in func_nodes:
-        check_stmts(fn.body, set(fn.params))
+        check_stmts(fn.body, set(fn.params) | const_set)
 
 
 def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tuple[Set[str], Dict[str, Set[str]]]:
@@ -1089,6 +1196,19 @@ def analyze(program: A.Program) -> TypeInfo:
                     changed = True
         return changed
 
+    # Kumpulkan konstanta numerik top-level agar terbaca di fungsi WASM & native
+    info.top_consts = _collect_top_consts(main_stmts)
+    for fn in func_nodes:
+        fn_counts: Dict[str, int] = {}
+        fn_mut: Set[str] = set()
+        _collect_assigned_and_mutated(fn.body, fn_counts, fn_mut)
+        assigned = set(fn.params) | set(fn_counts.keys()) | fn_mut
+        info.func_assigned_vars[fn.name] = assigned
+        sig = info.funcs[fn.name]
+        for cname, (ctype, _) in info.top_consts.items():
+            if cname not in assigned:
+                sig.local_types[cname] = ctype
+
     # Fixed-point iteration until types converge
     for _ in range(10):
         changed = scan_stmts(
@@ -1148,7 +1268,7 @@ def analyze(program: A.Program) -> TypeInfo:
         if sig.has_return and sig.ret_type == "long" and any(sig.param_types[p] == "double" for p in sig.params):
             sig.ret_type = "double"
 
-    _check_definite_init(main_stmts, func_nodes)
+    _check_definite_init(main_stmts, func_nodes, set(info.top_consts.keys()))
     info.global_pure_borrows, info.func_pure_borrows = _check_hutang(main_stmts, func_nodes)
     # Re-scan lokal setelah parameter 'unknown' dipromosikan (penting untuk fungsi ekspor WASM)
     for _ in range(4):

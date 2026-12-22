@@ -216,7 +216,8 @@ class CCodeGen:
                 self._cur_params = set(sig.params)
                 self._aliases = {}
                 self._pure_borrows = self.info.func_pure_borrows.get(sig.name, set())
-                hoisted = self._emit_hoist_decls(sig.local_types, set(sig.params) | self._pure_borrows, "    ")
+                ro_consts = set(self.info.top_consts.keys()) - self.info.func_assigned_vars.get(stmt.name, set())
+                hoisted = self._emit_hoist_decls(sig.local_types, set(sig.params) | self._pure_borrows | ro_consts, "    ")
                 body_lines.extend(hoisted)
                 self._emit_block(
                     stmt.body,
@@ -236,9 +237,13 @@ class CCodeGen:
             "    _niat_argc = argc;",
             "    _niat_argv = argv;",
         ]
-        main_lines.extend(self._emit_hoist_decls(self.info.global_types, self._pure_borrows, "    "))
+        main_lines.extend(self._emit_hoist_decls(self.info.global_types, self._pure_borrows | set(self.info.top_consts.keys()), "    "))
+        main_stmts_emit = [
+            s for s in main_stmts
+            if not (isinstance(s, A.Assign) and s.op == "=" and s.name in self.info.top_consts)
+        ]
         self._emit_block(
-            main_stmts,
+            main_stmts_emit,
             main_lines,
             dict(self.info.global_types),
             self.info.global_promoted,
@@ -249,6 +254,12 @@ class CCodeGen:
         main_lines.append("    return 0;")
 
         parts = [runtime]
+        if self.info.top_consts:
+            const_lines = [
+                f"static const {c_type_for(ctype)} {cname} = {cval};"
+                for cname, (ctype, cval) in self.info.top_consts.items()
+            ]
+            parts.append("\n".join(const_lines) + "\n")
         if func_protos:
             parts.append("\n".join(func_protos) + "\n")
         if func_chunks:
