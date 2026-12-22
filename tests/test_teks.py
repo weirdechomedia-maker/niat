@@ -91,3 +91,24 @@ def test_pisah_dan_gabung(tmp_path):
     assert r.stdout == HARAP_PG, r.stdout + r.stderr
     r = jalan([sys.executable, niat, "--wasm", str(f)], tmp_path)
     assert r.returncode != 0 and "E0011" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+PROGRAM_AUDIT = """kosong = []
+tampil "[" + gabung(kosong, ",") + "]"
+tampil "[" + gabung([], ",") + "]"
+tampil gabung(pisah("a,b,c", ","), "-")
+tampil gabung(pisah("halo", ""), ".")
+"""
+HARAP_AUDIT = "[]\n[]\na-b-c\nh.a.l.o\n"
+
+
+def test_gabung_edge_cases(tmp_path):
+    f = tmp_path / "audit.nt"
+    f.write_text(PROGRAM_AUDIT, encoding="utf-8")
+    niat = os.path.join(ROOT, "niat.py")
+    r = jalan([sys.executable, niat, str(f)], tmp_path)
+    assert r.stdout == HARAP_AUDIT, r.stdout + r.stderr
+    r = jalan([sys.executable, niat, "--build", str(f), "-o", str(tmp_path / "audit")], tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = jalan([str(tmp_path / "audit")], tmp_path)
+    assert r.stdout == HARAP_AUDIT, r.stdout + r.stderr

@@ -556,17 +556,23 @@ class CCodeGen:
                 return f"niat_angka({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm == "gabung":
                 sep = self._emit_to_str(a[1], scope, promoted, rename)
+                if isinstance(a[0], A.Call) and a[0].name == "pisah":
+                    s0 = self._emit_to_str(a[0].args[0], scope, promoted, rename)
+                    s1 = self._emit_to_str(a[0].args[1], scope, promoted, rename)
+                    return f"niat_gabung_pisah({s0}, {s1}, {sep})"
+                if isinstance(a[0], A.ListLit) and not a[0].items:
+                    return '""'
                 if isinstance(a[0], A.Var):
                     lname = self._aliases.get(a[0].name, a[0].name)
                     lt = scope.get(lname, "list_str")
                     if lt == "list_empty":
-                        return '"\""'.replace('\\"', '')
+                        return '""'
                     if lt == "list_long":
                         return f"niat_gabung_long({lname}, {lname}_len, {sep})"
                     if lt == "list_double":
                         return f"niat_gabung_double({lname}, {lname}_len, {sep})"
                     return f"niat_gabung_str({lname}, {lname}_len, {sep})"
-                raise RuntimeError("Argumen pertama gabung() harus berupa variabel list.")
+                raise RuntimeError("Argumen pertama gabung() harus berupa variabel list atau hasil pisah().")
             if nm in ("baca", "read"):
                 return f"niat_baca({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in ("tanya", "input"):
@@ -991,7 +997,9 @@ static void _niat_pisah_push(char*** arr, long* len, long* cap, const char* val)
         *arr = (char**)realloc(*arr, (size_t)(*cap) * sizeof(char*));
         if (!*arr) exit(1);
     }
-    (*arr)[(*len)++] = strdup(val);
+    char* dup = strdup(val);
+    if (!dup) exit(1);
+    (*arr)[(*len)++] = dup;
 }
 
 static char** niat_pisah(const char* teks, const char* sep, long* out_len, long* out_cap) {
@@ -1055,6 +1063,15 @@ static char* niat_gabung_str(char** arr, long len, const char* sep) {
         if (i + 1 < len && slen > 0) _niat_buf_append(&out, &olen, &ocap, sep, slen);
     }
     return out;
+}
+
+static char* niat_gabung_pisah(const char* teks, const char* psep, const char* gsep) {
+    long len = 0, cap = 0;
+    char** arr = niat_pisah(teks, psep, &len, &cap);
+    char* res = niat_gabung_str(arr, len, gsep);
+    for (long i = 0; i < len; i++) free(arr[i]);
+    free(arr);
+    return res;
 }
 
 static char* niat_gabung_long(long* arr, long len, const char* sep) {
