@@ -167,10 +167,12 @@ class Parser:
             if w == "lunas":
                 self.advance()
                 if self.cur.kind != "IDENT":
-                    raise ParseError("Diharapkan nama variabel pinjaman setelah 'lunas'", tok.line, tok.col)
+                    raise ParseError("Diharapkan nama variabel pinjaman setelah 'lunas'", self.cur.line, self.cur.col)
                 t_tok = self.advance()
                 self.expect_eol()
                 return Lunas(target=t_tok.value, line=tok.line, col=tok.col)
+            if w in ("lain", "else", "selain", "elif", "selesai", "end", "tangkap", "catch"):
+                raise ParseError(f"Kata kunci '{w}' tidak terduga di luar blok yang sesuai", tok.line, tok.col)
 
         expr = self.parse_expr()
         if self.cur.kind in ASSIGN_OPS:
@@ -375,7 +377,14 @@ class Parser:
     # --- Expression parsing (precedence climbing) ---
 
     def parse_expr(self):
-        return self.parse_or()
+        depth = getattr(self, '_expr_depth', 0) + 1
+        if depth > 64:
+            raise ParseError('Ekspresi terlalu dalam (melebihi batas 64 tingkat)', self.cur.line, self.cur.col)
+        self._expr_depth = depth
+        try:
+            return self.parse_or()
+        finally:
+            self._expr_depth = depth - 1
 
     def parse_or(self):
         left = self.parse_and()
@@ -473,11 +482,19 @@ class Parser:
 
         if tok.kind == "INT":
             self.advance()
-            return IntLit(value=int(tok.value), line=tok.line, col=tok.col)
+            try:
+                val = int(tok.value)
+            except ValueError:
+                raise ParseError("Literal bilangan bulat tidak valid atau terlalu besar", tok.line, tok.col)
+            return IntLit(value=val, line=tok.line, col=tok.col)
 
         if tok.kind == "FLOAT":
             self.advance()
-            return FloatLit(value=float(tok.value), raw=tok.value, line=tok.line, col=tok.col)
+            try:
+                val = float(tok.value)
+            except ValueError:
+                raise ParseError("Literal desimal tidak valid", tok.line, tok.col)
+            return FloatLit(value=val, raw=tok.value, line=tok.line, col=tok.col)
 
         if tok.kind == "STRING":
             self.advance()
@@ -549,7 +566,8 @@ class Parser:
             if tok.value == "hutang":
                 if self.peek(1).kind == "IDENT" and self.peek(1).value == "ubah":
                     if self.peek(2).kind != "IDENT":
-                        raise ParseError("Diharapkan nama variabel setelah 'hutang ubah'", tok.line, tok.col)
+                        bad = self.peek(2)
+                        raise ParseError("Diharapkan nama variabel setelah 'hutang ubah'", bad.line, bad.col)
                     self.advance()
                     self.advance()
                     t_tok = self.advance()

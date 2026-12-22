@@ -125,7 +125,7 @@ def tokenize(source: str):
             tokens.append(Token("STRING", "".join(buf), start_line, start_col))
             continue
 
-        if ch.isdigit():
+        if "0" <= ch <= "9":
             start_line, start_col = line, col
             start = i
             if ch == "0" and i + 1 < n and src[i + 1] in ("x", "X"):
@@ -138,17 +138,20 @@ def tokenize(source: str):
                 if i == hex_start:
                     errors.append(LexError("Literal heksadesimal tidak valid", start_line, start_col))
                 else:
-                    tokens.append(Token("INT", str(int(src[start:i], 16)), start_line, start_col))
+                    try:
+                        tokens.append(Token("INT", str(int(src[start:i], 16)), start_line, start_col))
+                    except ValueError:
+                        errors.append(LexError("Literal heksadesimal terlalu besar", start_line, start_col))
                 continue
-            while i < n and src[i].isdigit():
+            while i < n and "0" <= src[i] <= "9":
                 i += 1
                 col += 1
             kind = "INT"
-            if i < n and src[i] == "." and i + 1 < n and src[i + 1].isdigit():
+            if i < n and src[i] == "." and i + 1 < n and "0" <= src[i + 1] <= "9":
                 kind = "FLOAT"
                 i += 1
                 col += 1
-                while i < n and src[i].isdigit():
+                while i < n and "0" <= src[i] <= "9":
                     i += 1
                     col += 1
             tokens.append(Token(kind, src[start:i], start_line, start_col))
