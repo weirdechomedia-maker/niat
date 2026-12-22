@@ -402,6 +402,12 @@ class Parser:
     def parse_postfix(self):
         node = self.parse_primary()
         while True:
+            if self.cur.kind == "LPAREN" and isinstance(node, Member):
+                raise ParseError(
+                    f"Method call '.{node.attr}(...)' tidak didukung di compiler AST/WASM",
+                    self.cur.line,
+                    self.cur.col,
+                )
             if self.cur.kind == "LPAREN" and isinstance(node, Var):
                 self.advance()
                 self.skip_newlines()

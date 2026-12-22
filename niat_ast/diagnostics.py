@@ -5,6 +5,8 @@ from typing import Optional
 
 def _suggest_hint(message: str) -> Optional[str]:
     low = message.lower()
+    if "method call" in low:
+        return "gunakan fungsi biasa (mis. fungsi(data, nilai)) atau flat buffer (st[i]) untuk target freestanding WASM."
     if "belum ditutup dengan selesai/end" in low:
         return "tambahkan 'selesai' (ID) atau 'end' (EN) untuk menutup blok ini."
     if "string tidak ditutup" in low:
