@@ -223,6 +223,10 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
         lt = _infer_expr_type(expr.left, scope, funcs)
         rt = _infer_expr_type(expr.right, scope, funcs)
         if expr.op == "+":
+            _l_di = isinstance(expr.left, A.Index) and _infer_expr_type(expr.left.target, scope, funcs) == "dict"
+            _r_di = isinstance(expr.right, A.Index) and _infer_expr_type(expr.right.target, scope, funcs) == "dict"
+            if (lt in NUMERIC_TYPES and _r_di) or (rt in NUMERIC_TYPES and _l_di):
+                return "double"
             if lt == "str" or rt == "str":
                 return "str"
             if lt == "double" or rt == "double":
@@ -231,7 +235,7 @@ def _infer_expr_type(expr, scope: Dict[str, str], funcs: Dict[str, FuncSig]) -> 
                 return "unknown"
             return "long"
         if expr.op in ("-", "*", "%"):
-            if lt == "double" or rt == "double":
+            if lt in ("double", "str") or rt in ("double", "str"):
                 return "double"
             if lt == "unknown" or rt == "unknown":
                 return "unknown"
@@ -335,6 +339,16 @@ def _infer_param_list_usage(body: List[object], params: Set[str], list_params: S
         elif isinstance(node, A.UnaryOp):
             _infer_param_list_usage([node.operand], params, list_params)
         elif isinstance(node, A.Call):
+            if node.name in LEN_BUILTINS and node.args:
+                _a0 = node.args[0]
+                if isinstance(_a0, (A.Borrow, A.Move)):
+                    _anm = _a0.target
+                elif isinstance(_a0, A.Var):
+                    _anm = _a0.name
+                else:
+                    _anm = None
+                if _anm in params:
+                    list_params.add(_anm)
             _infer_param_list_usage(node.args, params, list_params)
         elif isinstance(node, A.Assign):
             _infer_param_list_usage([node.value], params, list_params)
@@ -985,6 +999,22 @@ def analyze(program: A.Program) -> TypeInfo:
                         continue
                     at = _infer_expr_type(arg, scope, info.funcs)
                     if at == "unknown":
+                        if owner is not None:
+                            anm = None
+                            if isinstance(arg, A.Var):
+                                anm = arg.name
+                            elif isinstance(arg, (A.Borrow, A.Move)):
+                                anm = arg.target
+                            if anm is not None and anm in owner.param_types:
+                                if pname in inferred_list_params.get(sig.name, set()):
+                                    o_lp = inferred_list_params.setdefault(owner.name, set())
+                                    if anm not in o_lp:
+                                        o_lp.add(anm)
+                                        changed = True
+                                callee_pt = sig.param_types.get(pname, "unknown")
+                                if callee_pt != "unknown" and owner.param_types[anm] == "unknown":
+                                    owner.param_types[anm] = callee_pt
+                                    changed = True
                         continue
                     old = sig.param_types[pname]
                     if at in LIST_TYPES:

@@ -213,6 +213,8 @@ def _collect_raii_sets(
                 no_copy.add(nm)
             elif isinstance(val, A.Var) and scope.get(val.name) in _RAII_HEAP_TYPES:
                 copy_edges.append((nm, val.name))
+            elif isinstance(val, A.Move) and val.target in param_set and scope.get(val.target) in _RAII_HEAP_TYPES:
+                returned.add(nm)
             elif isinstance(val, A.Call) and val.name != "pisah" and scope.get(nm) in _RAII_HEAP_TYPES:
                 no_copy.add(nm)
         elif isinstance(n, A.Return):
@@ -269,11 +271,14 @@ class CCodeGen:
             runtime = runtime + '\n#include <sys/socket.h>\n#include <netinet/in.h>\n#include <unistd.h>\n\nstatic long niat_http_listen(long port) {\n    int srv = socket(AF_INET, SOCK_STREAM, 0);\n    if (srv < 0) return -1;\n    int opt = 1;\n    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));\n    struct sockaddr_in addr;\n    memset(&addr, 0, sizeof(addr));\n    addr.sin_family = AF_INET;\n    addr.sin_addr.s_addr = htonl(INADDR_ANY);\n    addr.sin_port = htons((uint16_t)port);\n    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) { close(srv); return -1; }\n    if (listen(srv, 16) < 0) { close(srv); return -1; }\n    return (long)srv;\n}\n\nstatic long niat_http_accept(long srv) {\n    int cli = accept((int)srv, NULL, NULL);\n    return (long)cli;\n}\n\nstatic const char *niat_http_path(long cli) {\n    static char buf[4096];\n    static char path[1024];\n    ssize_t n = recv((int)cli, buf, sizeof(buf) - 1, 0);\n    if (n <= 0) return "/";\n    buf[n] = \'\\0\';\n    char *sp1 = strchr(buf, \' \');\n    if (!sp1) return "/";\n    sp1++;\n    char *sp2 = strchr(sp1, \' \');\n    if (!sp2) return "/";\n    size_t len = (size_t)(sp2 - sp1);\n    if (len >= sizeof(path)) len = sizeof(path) - 1;\n    memcpy(path, sp1, len);\n    path[len] = \'\\0\';\n    char *q = strchr(path, \'?\');\n    if (q) *q = \'\\0\';\n    return path;\n}\n\nstatic const char *niat_http_reason(long code) {\n    if (code == 200) return "OK";\n    if (code == 201) return "Created";\n    if (code == 301) return "Moved Permanently";\n    if (code == 302) return "Found";\n    if (code == 400) return "Bad Request";\n    if (code == 403) return "Forbidden";\n    if (code == 404) return "Not Found";\n    if (code == 500) return "Internal Server Error";\n    return "OK";\n}\n\nstatic void niat_http_send_all(int cli, const char *buf, size_t len) {\n    size_t off = 0;\n    while (off < len) {\n        ssize_t n = send(cli, buf + off, len - off, 0);\n        if (n <= 0) break;\n        off += (size_t)n;\n    }\n}\n\nstatic long niat_http_send_full(long cli, long code, const char *ctype, const char *body, const char *extra_hdr) {\n    char hdr[1024];\n    size_t blen = strlen(body);\n    const char *extra = (extra_hdr && extra_hdr[0] != \'\\0\') ? extra_hdr : "";\n    int need_crlf = (extra[0] != \'\\0\' && extra[strlen(extra) - 1] != \'\\n\');\n    int hlen = snprintf(\n        hdr, sizeof(hdr),\n        "HTTP/1.1 %ld %s\\r\\n"\n        "Content-Type: %s; charset=utf-8\\r\\n"\n        "Content-Length: %zu\\r\\n"\n        "X-Powered-By: Niat\\r\\n"\n        "%s%s"\n        "Connection: close\\r\\n\\r\\n",\n        code, niat_http_reason(code), ctype, blen, extra, need_crlf ? "\\r\\n" : ""\n    );\n    if (hlen > 0) {\n        size_t sh = ((size_t)hlen < sizeof(hdr)) ? (size_t)hlen : (sizeof(hdr) - 1);\n        niat_http_send_all((int)cli, hdr, sh);\n    }\n    if (blen > 0) niat_http_send_all((int)cli, body, blen);\n    close((int)cli);\n    return 0;\n}\n\nstatic long niat_http_send(long cli, const char *ctype, const char *body) {\n    return niat_http_send_full(cli, 200, ctype, body, "");\n}\n\nstatic long niat_http_send_file(long cli, const char *filepath, const char *ctype) {\n    FILE *f = fopen(filepath, "rb");\n    if (!f) {\n        return niat_http_send_full(cli, 404, "text/html", "<h1>404 Not Found</h1><p>File tidak ditemukan.</p>", "");\n    }\n    fseek(f, 0, SEEK_END);\n    long sz = ftell(f);\n    fseek(f, 0, SEEK_SET);\n    if (sz < 0) {\n        fclose(f);\n        return niat_http_send_full(cli, 500, "text/plain", "Gagal membaca file", "");\n    }\n    char *data = (char *)malloc((size_t)sz + 1);\n    if (!data) {\n        fclose(f);\n        return niat_http_send_full(cli, 500, "text/plain", "Memori tidak cukup", "");\n    }\n    size_t nr = fread(data, 1, (size_t)sz, f);\n    fclose(f);\n    data[nr] = \'\\0\';\n\n    char hdr[512];\n    int hlen = snprintf(\n        hdr, sizeof(hdr),\n        "HTTP/1.1 200 OK\\r\\n"\n        "Content-Type: %s; charset=utf-8\\r\\n"\n        "Content-Length: %zu\\r\\n"\n        "X-Powered-By: Niat\\r\\n"\n        "Connection: close\\r\\n\\r\\n",\n        ctype, nr\n    );\n    if (hlen > 0) {\n        size_t sh = ((size_t)hlen < sizeof(hdr)) ? (size_t)hlen : (sizeof(hdr) - 1);\n        niat_http_send_all((int)cli, hdr, sh);\n    }\n    if (nr > 0) niat_http_send_all((int)cli, data, nr);\n    free(data);\n    close((int)cli);\n    return 0;\n}\n'
             runtime = runtime + '\n#include <math.h>\n#include <time.h>\n\nstatic double niat_waktu_ms(void) {\n    struct timespec ts;\n    clock_gettime(CLOCK_MONOTONIC, &ts);\n    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;\n}\nstatic unsigned long long _niat_rng_state = 88172645463325252ULL;\nstatic long niat_acak_seed(long s) {\n    unsigned long long v = (unsigned long long)s;\n    _niat_rng_state = (v == 0ULL) ? 88172645463325252ULL : v;\n    return 0L;\n}\nstatic double niat_acak(void) {\n    unsigned long long x = _niat_rng_state;\n    x ^= x << 13;\n    x ^= x >> 7;\n    x ^= x << 17;\n    _niat_rng_state = x;\n    return (double)(x >> 11) * (1.0 / 9007199254740992.0);\n}\nstatic double niat_clamp(double v, double lo, double hi) {\n    return v < lo ? lo : (v > hi ? hi : v);\n}\nstatic double niat_lerp(double a, double b, double t) {\n    return a + (b - a) * t;\n}\nstatic double niat_smoothstep(double e0, double e1, double x) {\n    if (e1 == e0) return x < e0 ? 0.0 : 1.0;\n    double t = niat_clamp((x - e0) / (e1 - e0), 0.0, 1.0);\n    return t * t * (3.0 - 2.0 * t);\n}\n'
             runtime = runtime + '\n#include <sys/stat.h>\n\nstatic const char *niat_mime_type(const char *path) {\n    const char *dot = strrchr(path, \'.\');\n    if (!dot) return "application/octet-stream";\n    if (strcmp(dot, ".html") == 0 || strcmp(dot, ".htm") == 0) return "text/html; charset=utf-8";\n    if (strcmp(dot, ".css") == 0) return "text/css; charset=utf-8";\n    if (strcmp(dot, ".js") == 0 || strcmp(dot, ".mjs") == 0) return "application/javascript; charset=utf-8";\n    if (strcmp(dot, ".json") == 0) return "application/json; charset=utf-8";\n    if (strcmp(dot, ".webmanifest") == 0) return "application/manifest+json; charset=utf-8";\n    if (strcmp(dot, ".wasm") == 0) return "application/wasm";\n    if (strcmp(dot, ".svg") == 0) return "image/svg+xml";\n    if (strcmp(dot, ".png") == 0) return "image/png";\n    if (strcmp(dot, ".jpg") == 0 || strcmp(dot, ".jpeg") == 0) return "image/jpeg";\n    if (strcmp(dot, ".webp") == 0) return "image/webp";\n    if (strcmp(dot, ".ico") == 0) return "image/x-icon";\n    if (strcmp(dot, ".txt") == 0) return "text/plain; charset=utf-8";\n    if (strcmp(dot, ".xml") == 0) return "application/xml; charset=utf-8";\n    return "application/octet-stream";\n}\n\nstatic long niat_http_send_static(long cli, const char *root_dir, const char *req_path) {\n    if (!req_path || req_path[0] == \'\\0\') req_path = "/";\n    if (strstr(req_path, "..")) {\n        return niat_http_send_full(cli, 403, "text/plain", "Forbidden", "");\n    }\n\n    char full[2048];\n    if (strcmp(req_path, "/") == 0) {\n        snprintf(full, sizeof(full), "%s/index.html", root_dir);\n    } else {\n        snprintf(full, sizeof(full), "%s%s", root_dir, req_path);\n    }\n\n    struct stat st;\n    if (stat(full, &st) != 0 || S_ISDIR(st.st_mode)) {\n        // Fallback SPA jika URL tanpa ekstensi file\n        const char *slash = strrchr(req_path, \'/\');\n        const char *base = slash ? slash + 1 : req_path;\n        if (!strchr(base, \'.\')) {\n            snprintf(full, sizeof(full), "%s/index.html", root_dir);\n            if (stat(full, &st) != 0 || S_ISDIR(st.st_mode)) {\n                return niat_http_send_full(cli, 404, "text/html", "<h1>404 Not Found</h1>", "");\n            }\n        } else {\n            return niat_http_send_full(cli, 404, "text/html", "<h1>404 Not Found</h1>", "");\n        }\n    }\n\n    FILE *f = fopen(full, "rb");\n    if (!f) {\n        return niat_http_send_full(cli, 404, "text/html", "<h1>404 Not Found</h1>", "");\n    }\n    fseek(f, 0, SEEK_END);\n    long sz = ftell(f);\n    fseek(f, 0, SEEK_SET);\n    if (sz < 0) {\n        fclose(f);\n        return niat_http_send_full(cli, 500, "text/plain", "Gagal membaca file", "");\n    }\n    char *data = (char *)malloc((size_t)sz + 1);\n    if (!data) {\n        fclose(f);\n        return niat_http_send_full(cli, 500, "text/plain", "Memori tidak cukup", "");\n    }\n    size_t nr = fread(data, 1, (size_t)sz, f);\n    fclose(f);\n\n    const char *mime = niat_mime_type(full);\n    char hdr[512];\n    int hlen = snprintf(\n        hdr, sizeof(hdr),\n        "HTTP/1.1 200 OK\\r\\n"\n        "Content-Type: %s\\r\\n"\n        "Content-Length: %zu\\r\\n"\n        "X-Powered-By: Niat\\r\\n"\n        "Connection: close\\r\\n\\r\\n",\n        mime, nr\n    );\n    if (hlen > 0) {\n        size_t sh = ((size_t)hlen < sizeof(hdr)) ? (size_t)hlen : (sizeof(hdr) - 1);\n        niat_http_send_all((int)cli, hdr, sh);\n    }\n    if (nr > 0) niat_http_send_all((int)cli, data, nr);\n    free(data);\n    close((int)cli);\n    return 0;\n}\n'
+        if self.wasm:
+            runtime = runtime + (
+                '\nstatic inline long niat_wasm_ptr_len(const void* ptr, unsigned int elem_size) { if (!ptr || elem_size == 0u) return 0L; const NiatBlock* blk = ((const NiatBlock*)ptr) - 1; return (long)(blk->size / elem_size); }\n'
+            )
         if self.safe:
             if self.wasm:
                 runtime = runtime + (
                     '\nstatic inline long niat_bounds_check(long idx, long len, int line) { (void)line; if (idx < 0 || idx >= len) { __builtin_trap(); } return idx; }\n'
-                    'static inline long niat_wasm_ptr_len(const void* ptr, unsigned int elem_size) { if (!ptr || elem_size == 0u) return 0L; const NiatBlock* blk = ((const NiatBlock*)ptr) - 1; return (long)(blk->size / elem_size); }\n'
                 )
             else:
                 runtime = runtime + '\nstatic inline long niat_bounds_check(long idx, long len, int line) { if (idx < 0 || idx >= len) { fprintf(stderr, "[NIAT Safe Mode] Index out of bounds (baris %d): index %ld di luar batas [0..%ld)\\n", line, idx, len); exit(1); } return idx; }\n'
@@ -344,6 +349,38 @@ class CCodeGen:
                     for nm in sorted(sig.local_types.keys())
                     if nm not in excl and nm not in unsafe_raii and sig.local_types[nm] in _RAII_HEAP_TYPES
                 ]
+                # Backing lokal _loc_{p} untuk parameter list/dict yang di-assign ulang di native C
+                rebound_ptr_params: Set[str] = set()
+                returned_params: Set[str] = set()
+                if self._cur_list_ptr_params or self._cur_dict_ptr_params:
+                    import dataclasses as _dc
+                    _st = list(stmt.body)
+                    while _st:
+                        _n = _st.pop()
+                        if _n is None or isinstance(_n, (str, int, float, bool)):
+                            continue
+                        if isinstance(_n, (list, tuple)):
+                            _st.extend(_n)
+                            continue
+                        if isinstance(_n, A.FuncDef):
+                            continue
+                        if isinstance(_n, A.Assign) and _n.op == "=":
+                            if _n.name in self._cur_list_ptr_params or _n.name in self._cur_dict_ptr_params:
+                                rebound_ptr_params.add(_n.name)
+                        elif isinstance(_n, A.Return) and isinstance(_n.value, A.Var):
+                            if _n.value.name in self._cur_list_ptr_params or _n.value.name in self._cur_dict_ptr_params:
+                                returned_params.add(_n.value.name)
+                        if _dc.is_dataclass(_n) and not isinstance(_n, type):
+                            for _f in _dc.fields(_n):
+                                _st.append(getattr(_n, _f.name))
+                for _rp in sorted(rebound_ptr_params):
+                    _rpt = sig.param_types[_rp]
+                    if _rpt in _list_param_types:
+                        body_lines.append(f"    {c_type_for(_rpt)} _loc_{_rp} = NULL; long _loc_{_rp}_len = 0; long _loc_{_rp}_cap = 0;")
+                    elif _rpt == "dict":
+                        body_lines.append(f"    NiatDict _loc_{_rp} = {{0}};")
+                    if _rp not in returned_params:
+                        self._cur_raii_vars.append((f"_loc_{_rp}", _rpt))
                 self._cur_raii_set = {nm for nm, _ in self._cur_raii_vars}
                 self._emit_block(
                     stmt.body,
@@ -534,6 +571,8 @@ class CCodeGen:
         return "".join(fmt_parts), args
 
     def _emit_to_str(self, expr, scope: Dict[str, str], promoted: Set[str], rename: Dict[str, str]) -> str:
+        if isinstance(expr, A.UnaryOp) and expr.op == "-":
+            return f"niat_str_double((double)({self._emit_expr(expr, scope, promoted, rename)}))"
         t = self._expr_type(expr, scope, rename)
         ce = self._emit_expr(expr, scope, promoted, rename)
         if t == "str":
@@ -576,6 +615,8 @@ class CCodeGen:
                 if self._expr_type(expr.operand, scope, rename) == "str":
                     return f"(!(({oe}) && ({oe})[0]))"
                 return f"(!({oe}))"
+            if expr.op == "-" and self._expr_type(expr.operand, scope, rename) == "str":
+                oe = f"niat_str_to_double({oe})"
             return f"({expr.op}({oe}))"
         if isinstance(expr, A.BinOp):
             lt = self._expr_type(expr.left, scope, rename)
@@ -605,16 +646,25 @@ class CCodeGen:
                 le = self._emit_to_str(expr.left, scope, promoted, rename)
                 re_ = self._emit_to_str(expr.right, scope, promoted, rename)
                 return f"(strcmp({le}, {re_}) {expr.op} 0)"
-            if expr.op == "+" and (lt == "str" or rt == "str"):
+            _l_di = isinstance(expr.left, A.Index) and self._expr_type(expr.left.target, scope, rename) == "dict"
+            _r_di = isinstance(expr.right, A.Index) and self._expr_type(expr.right.target, scope, rename) == "dict"
+            _dict_num_add = expr.op == "+" and (
+                (lt in ("long", "double") and _r_di) or (rt in ("long", "double") and _l_di)
+            )
+            if expr.op == "+" and not _dict_num_add and (lt == "str" or rt == "str"):
                 le = self._emit_to_str(expr.left, scope, promoted, rename)
                 re_ = self._emit_to_str(expr.right, scope, promoted, rename)
                 return f"niat_concat_ss({le}, {re_})"
             le = self._emit_expr(expr.left, scope, promoted, rename)
             re_ = self._emit_expr(expr.right, scope, promoted, rename)
+            if lt == "str" and expr.op in ("+", "-", "*", "/", "%"):
+                le = f"niat_str_to_double({le})"
+            if rt == "str" and expr.op in ("+", "-", "*", "/", "%"):
+                re_ = f"niat_str_to_double({re_})"
             if expr.op == "/":
                 return f"((double)({le}) / (double)({re_}))"
             if expr.op == "%":
-                if lt == "double" or rt == "double":
+                if lt in ("double", "str") or rt in ("double", "str"):
                     return f"niat_fmod((double)({le}), (double)({re_}))"
                 return f"(((long)({le})) % ((long)({re_})))"
             return f"(({le}) {expr.op} ({re_}))"
@@ -785,8 +835,14 @@ class CCodeGen:
             if nm in ("tanya", "input"):
                 return f"niat_tanya({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in LEN_BUILTINS:
-                if a and isinstance(a[0], A.Var) and scope.get(a[0].name) in ("list_long", "list_double", "list_str", "list_empty"):
-                    return self._list_len(self._aliases.get(a[0].name, a[0].name))
+                if a and isinstance(a[0], A.Var):
+                    anm = self._aliases.get(a[0].name, a[0].name)
+                    at = scope.get(anm)
+                    if at in ("list_long", "list_double", "list_str", "list_empty"):
+                        if self.wasm and ((not self.safe and anm in self._cur_params) or (anm in self._cur_no_copy and anm not in self._cur_params)):
+                            esz = "sizeof(long)" if at == "list_long" else ("sizeof(char*)" if at == "list_str" else "sizeof(double)")
+                            return f"niat_wasm_ptr_len((const void*){anm}, (unsigned int){esz})"
+                        return self._list_len(anm)
                 return f"niat_jumlah({self._emit_to_str(a[0], scope, promoted, rename)})"
             if not self.wasm and nm in self.info.funcs:
                 fsig = self.info.funcs[nm]
@@ -928,15 +984,47 @@ class CCodeGen:
                     dt = scope.get(dst_nm, scope.get(src_nm, "long"))
                     if dst_nm != src_nm:
                         if dt in ("list_double", "list_long", "list_str"):
-                            if dst_nm in self._cur_raii_set:
-                                out.append(self._emit_free_var(dst_nm, dt, indent))
-                            out.append(f"{indent}{dst_nm} = {src_nm}; {dst_nm}_len = {src_nm}_len; {dst_nm}_cap = {src_nm}_cap;")
-                            out.append(f"{indent}{src_nm} = NULL; {src_nm}_len = 0; {src_nm}_cap = 0;")
+                            if dst_nm in self._cur_list_ptr_params:
+                                if src_nm in self._cur_list_ptr_params:
+                                    out.append(f"{indent}{dst_nm} = {src_nm}; {dst_nm}_len = {src_nm}_len; {dst_nm}_cap = {src_nm}_cap;")
+                                else:
+                                    if f"_loc_{dst_nm}" in self._cur_raii_set:
+                                        out.append(self._emit_free_var(f"_loc_{dst_nm}", dt, indent))
+                                    out.append(f"{indent}_loc_{dst_nm} = {src_nm}; _loc_{dst_nm}_len = {src_nm}_len; _loc_{dst_nm}_cap = {src_nm}_cap;")
+                                    out.append(f"{indent}{dst_nm} = &_loc_{dst_nm}; {dst_nm}_len = &_loc_{dst_nm}_len; {dst_nm}_cap = &_loc_{dst_nm}_cap;")
+                                    out.append(f"{indent}{src_nm} = NULL; {src_nm}_len = 0; {src_nm}_cap = 0;")
+                            elif src_nm in self._cur_list_ptr_params:
+                                if dst_nm in self._cur_raii_set:
+                                    out.append(self._emit_free_var(dst_nm, dt, indent))
+                                out.append(f"{indent}{dst_nm} = *{src_nm}; {dst_nm}_len = *{src_nm}_len; {dst_nm}_cap = *{src_nm}_cap;")
+                            elif self.wasm and src_nm in self._cur_params:
+                                if dst_nm in self._cur_raii_set:
+                                    out.append(self._emit_free_var(dst_nm, dt, indent))
+                                sl = f"{src_nm}_len" if self.safe else "0"
+                                out.append(f"{indent}{dst_nm} = {src_nm}; {dst_nm}_len = {sl}; {dst_nm}_cap = 0;")
+                            else:
+                                if dst_nm in self._cur_raii_set:
+                                    out.append(self._emit_free_var(dst_nm, dt, indent))
+                                out.append(f"{indent}{dst_nm} = {src_nm}; {dst_nm}_len = {src_nm}_len; {dst_nm}_cap = {src_nm}_cap;")
+                                out.append(f"{indent}{src_nm} = NULL; {src_nm}_len = 0; {src_nm}_cap = 0;")
                         elif dt == "dict":
-                            if dst_nm in self._cur_raii_set:
-                                out.append(self._emit_free_var(dst_nm, dt, indent))
-                            out.append(f"{indent}{dst_nm} = {src_nm};")
-                            out.append(f"{indent}{src_nm} = niat_dict_new();")
+                            if dst_nm in self._cur_dict_ptr_params:
+                                if src_nm in self._cur_dict_ptr_params:
+                                    out.append(f"{indent}{dst_nm} = {src_nm};")
+                                else:
+                                    if f"_loc_{dst_nm}" in self._cur_raii_set:
+                                        out.append(self._emit_free_var(f"_loc_{dst_nm}", "dict", indent))
+                                    out.append(f"{indent}_loc_{dst_nm} = {src_nm}; {dst_nm} = &_loc_{dst_nm};")
+                                    out.append(f"{indent}{src_nm} = niat_dict_new();")
+                            elif src_nm in self._cur_dict_ptr_params:
+                                if dst_nm in self._cur_raii_set:
+                                    out.append(self._emit_free_var(dst_nm, "dict", indent))
+                                out.append(f"{indent}{dst_nm} = *{src_nm};")
+                            else:
+                                if dst_nm in self._cur_raii_set:
+                                    out.append(self._emit_free_var(dst_nm, "dict", indent))
+                                out.append(f"{indent}{dst_nm} = {src_nm};")
+                                out.append(f"{indent}{src_nm} = niat_dict_new();")
                         else:
                             out.append(f"{indent}{dst_nm} = {src_nm};")
                     continue
@@ -959,13 +1047,25 @@ class CCodeGen:
                             if self._expr_type(it, scope, rename) == "str":
                                 ve = f"niat_str_to_double({ve})"
                             out.append(f"{indent}    niat_list_push(&_nl, &_nl_len, &_nl_cap, (double)({ve}));")
-                    if name in self._cur_raii_set and t in ("list_double", "list_long", "list_str"):
-                        out.append(self._emit_free_var(name, t, indent + "    "))
-                    out.append(f"{indent}    {self._list_data(name)} = _nl; {self._list_len(name)} = _nl_len; {self._list_cap(name)} = _nl_cap; }}")
+                    if name in self._cur_list_ptr_params:
+                        if f"_loc_{name}" in self._cur_raii_set:
+                            out.append(self._emit_free_var(f"_loc_{name}", t, indent + "    "))
+                        out.append(f"{indent}    _loc_{name} = _nl; _loc_{name}_len = _nl_len; _loc_{name}_cap = _nl_cap;")
+                        out.append(f"{indent}    {name} = &_loc_{name}; {name}_len = &_loc_{name}_len; {name}_cap = &_loc_{name}_cap; }}")
+                    else:
+                        if name in self._cur_raii_set and t in ("list_double", "list_long", "list_str"):
+                            out.append(self._emit_free_var(name, t, indent + "    "))
+                        out.append(f"{indent}    {self._list_data(name)} = _nl; {self._list_len(name)} = _nl_len; {self._list_cap(name)} = _nl_cap; }}")
                 elif isinstance(node.value, A.Call) and node.value.name == "pisah" and node.op == "=":
                     s0 = self._emit_to_str(node.value.args[0], scope, promoted, rename)
                     s1 = self._emit_to_str(node.value.args[1], scope, promoted, rename)
-                    if name in self._cur_raii_set:
+                    if name in self._cur_list_ptr_params:
+                        out.append(f"{indent}{{ long _npl = 0, _npc = 0; char** _npp = niat_pisah({s0}, {s1}, &_npl, &_npc);")
+                        if f"_loc_{name}" in self._cur_raii_set:
+                            out.append(self._emit_free_var(f"_loc_{name}", "list_str", indent + "    "))
+                        out.append(f"{indent}    _loc_{name} = _npp; _loc_{name}_len = _npl; _loc_{name}_cap = _npc;")
+                        out.append(f"{indent}    {name} = &_loc_{name}; {name}_len = &_loc_{name}_len; {name}_cap = &_loc_{name}_cap; }}")
+                    elif name in self._cur_raii_set:
                         out.append(f"{indent}{{ long _npl = 0, _npc = 0; char** _npp = niat_pisah({s0}, {s1}, &_npl, &_npc);")
                         out.append(self._emit_free_var(name, "list_str", indent + "    "))
                         out.append(f"{indent}    {name} = _npp; {name}_len = _npl; {name}_cap = _npc; }}")
@@ -980,11 +1080,13 @@ class CCodeGen:
                             out.append(f"{indent}    niat_dict_set_str(&_nd_tmp, {ke}, {self._emit_expr(v, scope, promoted, rename)});")
                         else:
                             out.append(f"{indent}    niat_dict_set_num(&_nd_tmp, {ke}, (double)({self._emit_expr(v, scope, promoted, rename)}));")
-                    if name in self._cur_raii_set:
-                        out.append(self._emit_free_var(name, "dict", indent + "    "))
                     if name in self._cur_dict_ptr_params:
-                        out.append(f"{indent}    niat_dict_free({name}); *{name} = _nd_tmp; }}")
+                        if f"_loc_{name}" in self._cur_raii_set:
+                            out.append(self._emit_free_var(f"_loc_{name}", "dict", indent + "    "))
+                        out.append(f"{indent}    _loc_{name} = _nd_tmp; {name} = &_loc_{name}; }}")
                     else:
+                        if name in self._cur_raii_set:
+                            out.append(self._emit_free_var(name, "dict", indent + "    "))
                         out.append(f"{indent}    {name} = _nd_tmp; }}")
                 elif node.op == "+=" and t == "str":
                     out.append(f"{indent}{lhs} = niat_concat_ss({lhs}, {self._emit_to_str(node.value, scope, promoted, rename)});")
@@ -1008,16 +1110,24 @@ class CCodeGen:
                                 out.append(f"{indent}    for (long _nci = 0; _nci < {sl}; _nci++) niat_long_list_push(&_nc, &_nc_len, &_nc_cap, (long)({sd}[_nci]));")
                             else:
                                 out.append(f"{indent}    for (long _nci = 0; _nci < {sl}; _nci++) niat_list_push(&_nc, &_nc_len, &_nc_cap, (double)({sd}[_nci]));")
-                            if name in self._cur_raii_set:
-                                out.append(self._emit_free_var(name, t, indent + "    "))
-                            out.append(f"{indent}    {self._list_data(name)} = _nc; {self._list_len(name)} = _nc_len; {self._list_cap(name)} = _nc_cap; }}")
+                            if name in self._cur_list_ptr_params:
+                                if f"_loc_{name}" in self._cur_raii_set:
+                                    out.append(self._emit_free_var(f"_loc_{name}", t, indent + "    "))
+                                out.append(f"{indent}    _loc_{name} = _nc; _loc_{name}_len = _nc_len; _loc_{name}_cap = _nc_cap;")
+                                out.append(f"{indent}    {name} = &_loc_{name}; {name}_len = &_loc_{name}_len; {name}_cap = &_loc_{name}_cap; }}")
+                            else:
+                                if name in self._cur_raii_set:
+                                    out.append(self._emit_free_var(name, t, indent + "    "))
+                                out.append(f"{indent}    {self._list_data(name)} = _nc; {self._list_len(name)} = _nc_len; {self._list_cap(name)} = _nc_cap; }}")
                         elif t == "dict":
                             out.append(f"{indent}{{ NiatDict _nd_cp = niat_dict_clone({self._dict_ptr(src_nm)});")
-                            if name in self._cur_raii_set:
-                                out.append(self._emit_free_var(name, "dict", indent + "    "))
                             if name in self._cur_dict_ptr_params:
-                                out.append(f"{indent}    niat_dict_free({name}); *{name} = _nd_cp; }}")
+                                if f"_loc_{name}" in self._cur_raii_set:
+                                    out.append(self._emit_free_var(f"_loc_{name}", "dict", indent + "    "))
+                                out.append(f"{indent}    _loc_{name} = _nd_cp; {name} = &_loc_{name}; }}")
                             else:
+                                if name in self._cur_raii_set:
+                                    out.append(self._emit_free_var(name, "dict", indent + "    "))
                                 out.append(f"{indent}    {name} = _nd_cp; }}")
                 else:
                     ve = self._emit_expr(node.value, scope, promoted, rename)
@@ -1088,7 +1198,10 @@ class CCodeGen:
                     for arg in node.args:
                         t = self._expr_type(arg, scope, rename)
                         ce = self._emit_expr(arg, scope, promoted, rename)
-                        if t == "str":
+                        if isinstance(arg, A.UnaryOp) and arg.op == "-" and t == "str":
+                            fmts.append("%s")
+                            args.append(f"niat_str_auto((double)({ce}))")
+                        elif t == "str":
                             fmts.append("%s")
                             args.append(ce)
                         elif t == "double":
