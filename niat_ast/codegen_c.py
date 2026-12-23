@@ -648,6 +648,20 @@ class CCodeGen:
                 return f"(strcmp({le}, {re_}) {expr.op} 0)"
             _l_di = isinstance(expr.left, A.Index) and self._expr_type(expr.left.target, scope, rename) == "dict"
             _r_di = isinstance(expr.right, A.Index) and self._expr_type(expr.right.target, scope, rename) == "dict"
+            if expr.op == "+" and _l_di and _r_di:
+                la_dp = self._dict_ptr(self._emit_expr(expr.left.target, scope, promoted, rename))
+                la_it = self._expr_type(expr.left.index, scope, rename)
+                if la_it not in ("str", "double"):
+                    la_k, la_i, la_ki = '""', "1", f"(long)({self._emit_expr(expr.left.index, scope, promoted, rename)})"
+                else:
+                    la_k, la_i, la_ki = self._emit_to_str(expr.left.index, scope, promoted, rename), "0", "0L"
+                ra_dp = self._dict_ptr(self._emit_expr(expr.right.target, scope, promoted, rename))
+                ra_it = self._expr_type(expr.right.index, scope, rename)
+                if ra_it not in ("str", "double"):
+                    ra_k, ra_i, ra_ki = '""', "1", f"(long)({self._emit_expr(expr.right.index, scope, promoted, rename)})"
+                else:
+                    ra_k, ra_i, ra_ki = self._emit_to_str(expr.right.index, scope, promoted, rename), "0", "0L"
+                return f"niat_dict_add_val({la_dp}, {la_k}, {la_i}, {la_ki}, {ra_dp}, {ra_k}, {ra_i}, {ra_ki})"
             _dict_num_add = expr.op == "+" and (
                 (lt in ("long", "double") and _r_di) or (rt in ("long", "double") and _l_di)
             )

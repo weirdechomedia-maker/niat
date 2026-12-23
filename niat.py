@@ -1040,6 +1040,43 @@ static inline char* niat_dict_get_str(const NiatDict* d, const char* k) {
     return "";
 }
 
+static inline int niat_dict_lookup_val(const NiatDict* d, const char* k, double* out_num, const char** out_str) {
+    if (!k) { *out_str = ""; return 0; }
+    size_t aidx = 0;
+    if (d->arr_len > 0 && niat_dict_parse_canon_cstr(k, d->arr_cap, &aidx) && d->arr_used[aidx]) {
+        *out_num = d->arr_num[aidx];
+        return 1;
+    }
+    if (d->cap == 0 || d->hash_len == 0) { *out_str = ""; return 0; }
+    size_t klen = 0;
+    unsigned long long h = niat_dict_hash_len(k, &klen);
+    size_t mask = d->cap - 1;
+    size_t idx = (size_t)(h & mask);
+    while (d->data[idx].used) {
+        if (d->data[idx].hash == h && niat_dict_key_eq(&d->data[idx], k, klen)) {
+            if (d->data[idx].is_str) {
+                *out_str = d->data[idx].str_val ? d->data[idx].str_val : "";
+                return 0;
+            }
+            *out_num = d->data[idx].num_val;
+            return 1;
+        }
+        idx = (idx + 1) & mask;
+    }
+    *out_str = "";
+    return 0;
+}
+
+static inline int niat_dict_lookup_int_val(const NiatDict* d, long k, double* out_num, const char** out_str) {
+    if (k >= 0 && (size_t)k < d->arr_cap && d->arr_used[k]) {
+        *out_num = d->arr_num[k];
+        return 1;
+    }
+    if (d->cap == 0 || d->hash_len == 0) { *out_str = ""; return 0; }
+    return niat_dict_lookup_val(d, niat_str_long(k), out_num, out_str);
+}
+
+
 static inline void niat_list_push(double** arr, long* len, long* cap, double val) {
     if (*len >= *cap) {
         *cap = (*cap == 0) ? 8 : (*cap * 2);
@@ -1086,6 +1123,19 @@ static inline char* niat_concat_ss(const char* a, const char* b) {
     memcpy(res, a, la);
     memcpy(res + la, b, lb + 1);
     return res;
+}
+
+static inline char* niat_dict_add_val(const NiatDict* da, const char* ka, int ia, long kia,
+                                      const NiatDict* db, const char* kb, int ib, long kib) {
+    double na = 0.0, nb = 0.0;
+    const char* sa = "";
+    const char* sb = "";
+    int is_na = ia ? niat_dict_lookup_int_val(da, kia, &na, &sa) : niat_dict_lookup_val(da, ka, &na, &sa);
+    int is_nb = ib ? niat_dict_lookup_int_val(db, kib, &nb, &sb) : niat_dict_lookup_val(db, kb, &nb, &sb);
+    if (is_na && is_nb) return (char*)niat_str_auto(na + nb);
+    const char* ca = is_na ? niat_str_auto(na) : sa;
+    const char* cb = is_nb ? niat_str_auto(nb) : sb;
+    return niat_concat_ss((char*)ca, (char*)cb);
 }
 
 static inline char* niat_str_long(long v) {
