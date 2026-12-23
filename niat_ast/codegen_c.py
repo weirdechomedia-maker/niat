@@ -183,10 +183,18 @@ def _menulis(node, nama: str) -> bool:
     return False
 
 
-def _collect_unsafe_raii_vars(stmts: List[object], scope: Dict[str, str], params: Optional[Set[str]] = None) -> Set[str]:
-    """Kumpulkan variabel heap yang tidak boleh di-auto-free (manual alloc, param, atau di-return langsung)."""
+def _collect_raii_sets(
+    stmts: List[object], scope: Dict[str, str], params: Optional[Set[str]] = None, raw_params: bool = False
+) -> Tuple[Set[str], Set[str]]:
+    """Kembalikan (no_free, no_copy).
+    - no_copy: pointer mentah tanpa metadata panjang (alloc_f64/alloc_long/hasil fungsi/param WASM mentah).
+    - no_free: tidak boleh di-auto-free (params | no_copy | variabel yang di-kembali-kan).
+      Variabel yang di-kembali-kan TIDAK masuk no_copy agar `b = a` tetap deep copy & b tetap di-free.
+    """
     import dataclasses
-    unsafe: Set[str] = set(params) if params else set()
+    param_set: Set[str] = set(params) if params else set()
+    no_copy: Set[str] = set(param_set) if raw_params else set()
+    returned: Set[str] = set()
     copy_edges: List[Tuple[str, str]] = []
     stack: List[object] = list(stmts)
     while stack:
@@ -202,34 +210,34 @@ def _collect_unsafe_raii_vars(stmts: List[object], scope: Dict[str, str], params
             val = getattr(n, "value", None)
             nm = getattr(n, "name", None)
             if isinstance(val, A.Call) and val.name in ("alloc_f64", "alloc_long"):
-                unsafe.add(nm)
+                no_copy.add(nm)
             elif isinstance(val, A.Var) and scope.get(val.name) in _RAII_HEAP_TYPES:
                 copy_edges.append((nm, val.name))
             elif isinstance(val, A.Call) and val.name != "pisah" and scope.get(nm) in _RAII_HEAP_TYPES:
-                unsafe.add(nm)
+                no_copy.add(nm)
         elif isinstance(n, A.Return):
             val = getattr(n, "value", None)
             if isinstance(val, A.Var) and scope.get(val.name) in _RAII_HEAP_TYPES:
-                unsafe.add(val.name)
+                returned.add(val.name)
         elif isinstance(n, A.Call):
             if n.name in ("free_f64", "free_long"):
                 for a in n.args:
                     if isinstance(a, A.Var):
-                        unsafe.add(a.name)
+                        no_copy.add(a.name)
         if dataclasses.is_dataclass(n) and not isinstance(n, type):
             for f in dataclasses.fields(n):
                 stack.append(getattr(n, f.name))
         elif hasattr(n, "__dict__"):
             stack.extend(n.__dict__.values())
-    # Propagasi: jika sumber adalah pointer manual/param, salinannya juga raw pointer
     changed = True
     while changed:
         changed = False
         for dst, src in copy_edges:
-            if src in unsafe and dst not in unsafe:
-                unsafe.add(dst)
+            if src in no_copy and dst not in no_copy:
+                no_copy.add(dst)
                 changed = True
-    return unsafe
+    no_free = param_set | no_copy | returned
+    return no_free, no_copy
 
 
 class CCodeGen:
@@ -239,6 +247,9 @@ class CCodeGen:
         self.wasm = wasm
         self.safe = safe
         self._cur_params: Set[str] = set()
+        self._cur_list_ptr_params: Set[str] = set()
+        self._cur_dict_ptr_params: Set[str] = set()
+        self._cur_no_copy: Set[str] = set()
         self._aliases: Dict[str, str] = {}
         self._pure_borrows: Set[str] = set()
         self._cur_raii_vars: List[Tuple[str, str]] = []
@@ -277,16 +288,21 @@ class CCodeGen:
             parts = []
             for p_nm in sig_obj.params:
                 pt = sig_obj.param_types[p_nm]
-                parts.append(f"{c_type_for(pt)} {p_nm}")
-                if with_len and pt in _list_param_types:
-                    parts.append(f"long {p_nm}_len")
+                if not self.wasm and pt in _list_param_types:
+                    parts.append(f"{c_type_for(pt)}* {p_nm}, long* {p_nm}_len, long* {p_nm}_cap")
+                elif not self.wasm and pt == "dict":
+                    parts.append(f"NiatDict* {p_nm}")
+                else:
+                    parts.append(f"{c_type_for(pt)} {p_nm}")
+                    if with_len and pt in _list_param_types:
+                        parts.append(f"long {p_nm}_len")
             return ", ".join(parts)
 
         for stmt in self.program.body:
             if isinstance(stmt, A.FuncDef):
                 sig = self.info.funcs[stmt.name]
                 ret_c = c_type_for(sig.ret_type) if sig.has_return else "void"
-                has_lp = self.safe and any(sig.param_types[p] in _list_param_types for p in sig.params)
+                has_lp = self.wasm and self.safe and any(sig.param_types[p] in _list_param_types for p in sig.params)
                 if has_lp:
                     self._safe_len_funcs.add(stmt.name)
                 if has_lp and self.wasm:
@@ -308,14 +324,21 @@ class CCodeGen:
                 psig = _fmt_psig(sig, has_lp)
                 body_lines: List[str] = []
                 self._cur_params = set(sig.params)
+                if not self.wasm:
+                    self._cur_list_ptr_params = {p for p in sig.params if sig.param_types[p] in _list_param_types}
+                    self._cur_dict_ptr_params = {p for p in sig.params if sig.param_types[p] == "dict"}
+                else:
+                    self._cur_list_ptr_params = set()
+                    self._cur_dict_ptr_params = set()
                 self._aliases = {}
                 self._pure_borrows = self.info.func_pure_borrows.get(sig.name, set())
                 ro_consts = set(self.info.top_consts.keys()) - self.info.func_assigned_vars.get(stmt.name, set())
                 excl = set(sig.params) | self._pure_borrows | ro_consts
                 hoisted = self._emit_hoist_decls(sig.local_types, excl, "    ")
                 body_lines.extend(hoisted)
-                unsafe_raii = _collect_unsafe_raii_vars(stmt.body, sig.local_types, set(sig.params))
+                unsafe_raii, no_copy = _collect_raii_sets(stmt.body, sig.local_types, set(sig.params), raw_params=self.wasm)
                 self._cur_unsafe_raii = unsafe_raii
+                self._cur_no_copy = no_copy
                 self._cur_raii_vars = [
                     (nm, sig.local_types[nm])
                     for nm in sorted(sig.local_types.keys())
@@ -353,6 +376,8 @@ class CCodeGen:
                     func_chunks.append(f"{'' if self.wasm else 'static '}{ret_c} {stmt.name}({psig}) {{\n" + "\n".join(body_lines) + "\n}\n")
 
         self._cur_params = set()
+        self._cur_list_ptr_params = set()
+        self._cur_dict_ptr_params = set()
         self._aliases = {}
         self._pure_borrows = self.info.global_pure_borrows
         main_lines: List[str] = [
@@ -365,7 +390,8 @@ class CCodeGen:
             s for s in main_stmts
             if not (isinstance(s, A.Assign) and s.op == "=" and s.name in self.info.top_consts)
         ]
-        unsafe_main = _collect_unsafe_raii_vars(main_stmts_emit, self.info.global_types)
+        unsafe_main, main_no_copy = _collect_raii_sets(main_stmts_emit, self.info.global_types, raw_params=self.wasm)
+        self._cur_no_copy = main_no_copy
         self._cur_unsafe_raii = unsafe_main
         self._cur_raii_vars = [
             (nm, self.info.global_types[nm])
@@ -401,6 +427,27 @@ class CCodeGen:
             return "\n".join(parts) + "\n"
         parts.append("int main(int argc, char** argv) {\n" + "\n".join(main_lines) + "\n}\n")
         return "\n".join(parts)
+
+    def _list_data(self, nm: str) -> str:
+        return f"(*{nm})" if nm in self._cur_list_ptr_params else nm
+
+    def _list_data_ptr(self, nm: str) -> str:
+        return nm if nm in self._cur_list_ptr_params else f"&{nm}"
+
+    def _list_len(self, nm: str) -> str:
+        return f"(*{nm}_len)" if nm in self._cur_list_ptr_params else f"{nm}_len"
+
+    def _list_len_ptr(self, nm: str) -> str:
+        return f"{nm}_len" if nm in self._cur_list_ptr_params else f"&{nm}_len"
+
+    def _list_cap(self, nm: str) -> str:
+        return f"(*{nm}_cap)" if nm in self._cur_list_ptr_params else f"{nm}_cap"
+
+    def _list_cap_ptr(self, nm: str) -> str:
+        return f"{nm}_cap" if nm in self._cur_list_ptr_params else f"&{nm}_cap"
+
+    def _dict_ptr(self, nm: str) -> str:
+        return nm if nm in self._cur_dict_ptr_params else f"&{nm}"
 
     def _emit_hoist_decls(self, scope: Dict[str, str], exclude: Set[str], indent: str) -> List[str]:
         out = []
@@ -514,11 +561,14 @@ class CCodeGen:
                 return rename[nm]
             if nm == "jumlah_arg":
                 return "niat_jumlah_arg()"
+            if nm in self._cur_list_ptr_params:
+                return f"(*{nm})"
             return nm
         if isinstance(expr, A.SumList):
             if isinstance(expr.target, A.Var):
                 nm = self._aliases.get(expr.target.name, expr.target.name)
-                return f"((double)niat_jumlah_long_list({nm}, {nm}_len))" if scope.get(nm) == "list_long" else f"niat_jumlah_list({nm}, {nm}_len)"
+                ld, ll = self._list_data(nm), self._list_len(nm)
+                return f"((double)niat_jumlah_long_list({ld}, {ll}))" if scope.get(nm) == "list_long" else f"niat_jumlah_list({ld}, {ll})"
             raise RuntimeError("jumlah dari hanya mendukung nama variabel list")
         if isinstance(expr, A.UnaryOp):
             oe = self._emit_expr(expr.operand, scope, promoted, rename)
@@ -549,7 +599,7 @@ class CCodeGen:
                     if it not in ("str", "double"):
                         te = self._emit_expr(idx_node.target, scope, promoted, rename)
                         ie = self._emit_expr(idx_node.index, scope, promoted, rename)
-                        call = f"niat_dict_has_int(&{te}, (long)({ie}))"
+                        call = f"niat_dict_has_int({self._dict_ptr(te)}, (long)({ie}))"
                         return call if expr.op == "!=" else f"(!{call})"
             if expr.op in ("==", "!=", "<", "<=", ">", ">=") and (lt == "str" or rt == "str"):
                 le = self._emit_to_str(expr.left, scope, promoted, rename)
@@ -573,14 +623,16 @@ class CCodeGen:
             te = self._emit_expr(expr.target, scope, promoted, rename)
             ie = self._emit_expr(expr.index, scope, promoted, rename)
             if tt == "dict":
+                dp = self._dict_ptr(te)
                 it = self._expr_type(expr.index, scope, rename)
                 if it not in ("str", "double"):
-                    return f"niat_dict_get_int_str(&{te}, (long)({ie}))"
+                    return f"niat_dict_get_int_str({dp}, (long)({ie}))"
                 ke = self._emit_to_str(expr.index, scope, promoted, rename)
-                return f"niat_dict_get_str(&{te}, {ke})"
+                return f"niat_dict_get_str({dp}, {ke})"
             if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(expr.target, A.Var) and self._aliases.get(expr.target.name, expr.target.name) not in rename:
                 ln = getattr(expr, "line", 0)
-                return f"{te}[niat_bounds_check((long)({ie}), {te}_len, {ln})]"
+                anm = self._aliases.get(expr.target.name, expr.target.name)
+                return f"{te}[niat_bounds_check((long)({ie}), {self._list_len(anm)}, {ln})]"
             return f"{te}[(long)({ie})]"
         if isinstance(expr, A.Call):
             nm = expr.name
@@ -721,11 +773,12 @@ class CCodeGen:
                     lt = scope.get(lname, "list_str")
                     if lt == "list_empty":
                         return '""'
+                    ld, ll = self._list_data(lname), self._list_len(lname)
                     if lt == "list_long":
-                        return f"niat_gabung_long({lname}, {lname}_len, {sep})"
+                        return f"niat_gabung_long({ld}, {ll}, {sep})"
                     if lt == "list_double":
-                        return f"niat_gabung_double({lname}, {lname}_len, {sep})"
-                    return f"niat_gabung_str({lname}, {lname}_len, {sep})"
+                        return f"niat_gabung_double({ld}, {ll}, {sep})"
+                    return f"niat_gabung_str({ld}, {ll}, {sep})"
                 raise RuntimeError("Argumen pertama gabung() harus berupa variabel list atau hasil pisah().")
             if nm in ("baca", "read"):
                 return f"niat_baca({self._emit_to_str(a[0], scope, promoted, rename)})"
@@ -733,16 +786,48 @@ class CCodeGen:
                 return f"niat_tanya({self._emit_to_str(a[0], scope, promoted, rename)})"
             if nm in LEN_BUILTINS:
                 if a and isinstance(a[0], A.Var) and scope.get(a[0].name) in ("list_long", "list_double", "list_str", "list_empty"):
-                    return f"{self._aliases.get(a[0].name, a[0].name)}_len"
+                    return self._list_len(self._aliases.get(a[0].name, a[0].name))
                 return f"niat_jumlah({self._emit_to_str(a[0], scope, promoted, rename)})"
-            if self.safe and nm in getattr(self, "_safe_len_funcs", set()):
+            if not self.wasm and nm in self.info.funcs:
                 fsig = self.info.funcs[nm]
                 call_args = []
                 for idx_a, arg in enumerate(a):
-                    # literal list tidak punya variabel penampung; ditolak di bawah
+                    pt = fsig.param_types[fsig.params[idx_a]] if idx_a < len(fsig.params) else "unknown"
+                    if pt in ("list_double", "list_long", "list_str"):
+                        uarg = A.Var(name=arg.target, line=arg.line, col=arg.col) if isinstance(arg, (A.Borrow, A.Move)) else arg
+                        if isinstance(uarg, A.Var):
+                            anm = self._aliases.get(uarg.name, uarg.name)
+                            call_args.extend([self._list_data_ptr(anm), self._list_len_ptr(anm), self._list_cap_ptr(anm)])
+                        else:
+                            from .typecheck import SemanticError
+                            raise SemanticError(
+                                f"argumen list untuk '{nm}' harus berupa variabel agar panjang & kapasitasnya dapat diteruskan. "
+                                "Simpan dulu ke variabel, lalu kirim variabelnya.",
+                                expr.line, expr.col, code="E0013",
+                            )
+                    elif pt == "dict":
+                        uarg = A.Var(name=arg.target, line=arg.line, col=arg.col) if isinstance(arg, (A.Borrow, A.Move)) else arg
+                        if isinstance(uarg, A.Var):
+                            anm = self._aliases.get(uarg.name, uarg.name)
+                            call_args.append(self._dict_ptr(anm))
+                        else:
+                            from .typecheck import SemanticError
+                            raise SemanticError(
+                                f"argumen dict untuk '{nm}' harus berupa variabel. "
+                                "Simpan dulu ke variabel, lalu kirim variabelnya.",
+                                expr.line, expr.col, code="E0013",
+                            )
+                    else:
+                        ce = self._emit_expr(arg, scope, promoted, rename)
+                        if isinstance(arg, (A.Index, A.Call)) and self._expr_type(arg, scope, rename) == "str":
+                            ce = f"niat_salin({ce})"
+                        call_args.append(ce)
+                return f"{nm}({', '.join(call_args)})"
+            if self.wasm and self.safe and nm in getattr(self, "_safe_len_funcs", set()):
+                fsig = self.info.funcs[nm]
+                call_args = []
+                for idx_a, arg in enumerate(a):
                     ce = "0" if isinstance(arg, A.ListLit) else self._emit_expr(arg, scope, promoted, rename)
-                    if not self.wasm and isinstance(arg, (A.Index, A.Call)) and self._expr_type(arg, scope, rename) == "str":
-                        ce = f"niat_salin({ce})"
                     call_args.append(ce)
                     if idx_a < len(fsig.params):
                         pt = fsig.param_types[fsig.params[idx_a]]
@@ -751,7 +836,7 @@ class CCodeGen:
                                 arg = A.Var(name=arg.target, line=arg.line, col=arg.col)
                             if isinstance(arg, A.Var):
                                 anm = self._aliases.get(arg.name, arg.name)
-                                if self.wasm and anm in self._cur_unsafe_raii and anm not in self._cur_params:
+                                if anm in self._cur_no_copy and anm not in self._cur_params:
                                     esz = "sizeof(double)" if pt == "list_double" else ("sizeof(long)" if pt == "list_long" else "sizeof(char*)")
                                     call_args.append(f"niat_wasm_ptr_len((const void*){anm}, (unsigned int){esz})")
                                 else:
@@ -763,15 +848,8 @@ class CCodeGen:
                                     "Simpan dulu ke variabel, lalu kirim variabelnya.",
                                     expr.line, expr.col, code="E0013",
                                 )
-                callee = f"_niat_safe_{nm}" if self.wasm else nm
-                return f"{callee}({', '.join(call_args)})"
+                return f"_niat_safe_{nm}({', '.join(call_args)})"
             args_c = [self._emit_expr(arg, scope, promoted, rename) for arg in a]
-            if not self.wasm and nm in self.info.funcs:
-                # fungsi boleh menulis list asal; kirim salinan, bukan pointer pinjaman
-                args_c = [
-                    f"niat_salin({c})" if isinstance(x, (A.Index, A.Call)) and self._expr_type(x, scope, rename) == "str" else c
-                    for x, c in zip(a, args_c)
-                ]
             return f"{nm}({', '.join(args_c)})"
         raise RuntimeError(f"Ekspresi belum didukung oleh AST codegen: {type(expr).__name__}")
 
@@ -883,7 +961,7 @@ class CCodeGen:
                             out.append(f"{indent}    niat_list_push(&_nl, &_nl_len, &_nl_cap, (double)({ve}));")
                     if name in self._cur_raii_set and t in ("list_double", "list_long", "list_str"):
                         out.append(self._emit_free_var(name, t, indent + "    "))
-                    out.append(f"{indent}    {name} = _nl; {name}_len = _nl_len; {name}_cap = _nl_cap; }}")
+                    out.append(f"{indent}    {self._list_data(name)} = _nl; {self._list_len(name)} = _nl_len; {self._list_cap(name)} = _nl_cap; }}")
                 elif isinstance(node.value, A.Call) and node.value.name == "pisah" and node.op == "=":
                     s0 = self._emit_to_str(node.value.args[0], scope, promoted, rename)
                     s1 = self._emit_to_str(node.value.args[1], scope, promoted, rename)
@@ -904,7 +982,10 @@ class CCodeGen:
                             out.append(f"{indent}    niat_dict_set_num(&_nd_tmp, {ke}, (double)({self._emit_expr(v, scope, promoted, rename)}));")
                     if name in self._cur_raii_set:
                         out.append(self._emit_free_var(name, "dict", indent + "    "))
-                    out.append(f"{indent}    {name} = _nd_tmp; }}")
+                    if name in self._cur_dict_ptr_params:
+                        out.append(f"{indent}    niat_dict_free({name}); *{name} = _nd_tmp; }}")
+                    else:
+                        out.append(f"{indent}    {name} = _nd_tmp; }}")
                 elif node.op == "+=" and t == "str":
                     out.append(f"{indent}{lhs} = niat_concat_ss({lhs}, {self._emit_to_str(node.value, scope, promoted, rename)});")
                 elif node.op == "/=":
@@ -913,27 +994,31 @@ class CCodeGen:
                     node.op == "="
                     and isinstance(node.value, A.Var)
                     and t in _RAII_HEAP_TYPES
-                    and self._aliases.get(node.value.name, node.value.name) not in self._cur_unsafe_raii
-                    and self._aliases.get(node.value.name, node.value.name) not in self._cur_params
+                    and self._aliases.get(node.value.name, node.value.name) not in self._cur_no_copy
                 ):
                     src_nm = self._aliases.get(node.value.name, node.value.name)
                     if name != src_nm:
                         if t in ("list_double", "list_long", "list_str"):
-                            if name in self._cur_raii_set:
-                                out.append(self._emit_free_var(name, t, indent))
-                            else:
-                                out.append(f"{indent}{name} = NULL; {name}_len = 0; {name}_cap = 0;")
+                            elem_c = {"list_str": "char*", "list_long": "long"}.get(t, "double")
+                            sd, sl = self._list_data(src_nm), self._list_len(src_nm)
+                            out.append(f"{indent}{{ {elem_c}* _nc = NULL; long _nc_len = 0; long _nc_cap = 0;")
                             if t == "list_str":
-                                out.append(f"{indent}for (long _nci = 0; _nci < {src_nm}_len; _nci++) niat_str_list_push(&{name}, &{name}_len, &{name}_cap, {src_nm}[_nci]);")
+                                out.append(f"{indent}    for (long _nci = 0; _nci < {sl}; _nci++) niat_str_list_push(&_nc, &_nc_len, &_nc_cap, {sd}[_nci]);")
                             elif t == "list_long":
-                                out.append(f"{indent}for (long _nci = 0; _nci < {src_nm}_len; _nci++) niat_long_list_push(&{name}, &{name}_len, &{name}_cap, (long)({src_nm}[_nci]));")
+                                out.append(f"{indent}    for (long _nci = 0; _nci < {sl}; _nci++) niat_long_list_push(&_nc, &_nc_len, &_nc_cap, (long)({sd}[_nci]));")
                             else:
-                                out.append(f"{indent}for (long _nci = 0; _nci < {src_nm}_len; _nci++) niat_list_push(&{name}, &{name}_len, &{name}_cap, (double)({src_nm}[_nci]));")
+                                out.append(f"{indent}    for (long _nci = 0; _nci < {sl}; _nci++) niat_list_push(&_nc, &_nc_len, &_nc_cap, (double)({sd}[_nci]));")
+                            if name in self._cur_raii_set:
+                                out.append(self._emit_free_var(name, t, indent + "    "))
+                            out.append(f"{indent}    {self._list_data(name)} = _nc; {self._list_len(name)} = _nc_len; {self._list_cap(name)} = _nc_cap; }}")
                         elif t == "dict":
-                            out.append(f"{indent}{{ NiatDict _nd_cp = niat_dict_clone(&{src_nm});")
+                            out.append(f"{indent}{{ NiatDict _nd_cp = niat_dict_clone({self._dict_ptr(src_nm)});")
                             if name in self._cur_raii_set:
                                 out.append(self._emit_free_var(name, "dict", indent + "    "))
-                            out.append(f"{indent}    {name} = _nd_cp; }}")
+                            if name in self._cur_dict_ptr_params:
+                                out.append(f"{indent}    niat_dict_free({name}); *{name} = _nd_cp; }}")
+                            else:
+                                out.append(f"{indent}    {name} = _nd_cp; }}")
                 else:
                     ve = self._emit_expr(node.value, scope, promoted, rename)
                     pinjaman = isinstance(node.value, (A.Var, A.Index, A.Call))
@@ -947,20 +1032,22 @@ class CCodeGen:
                 ie = self._emit_expr(node.index, scope, promoted, rename)
                 ve = self._emit_expr(node.value, scope, promoted, rename)
                 if tt == "dict":
+                    dp = self._dict_ptr(te)
                     it = self._expr_type(node.index, scope, rename)
                     vt = self._expr_type(node.value, scope, rename)
                     if vt != "str" and it not in ("str", "double"):
-                        out.append(f"{indent}niat_dict_set_int_num(&{te}, (long)({ie}), (double)({ve}));")
+                        out.append(f"{indent}niat_dict_set_int_num({dp}, (long)({ie}), (double)({ve}));")
                     else:
                         ke = self._emit_to_str(node.index, scope, promoted, rename)
                         if vt == "str":
-                            out.append(f"{indent}niat_dict_set_str(&{te}, {ke}, {ve});")
+                            out.append(f"{indent}niat_dict_set_str({dp}, {ke}, {ve});")
                         else:
-                            out.append(f"{indent}niat_dict_set_num(&{te}, {ke}, (double)({ve}));")
+                            out.append(f"{indent}niat_dict_set_num({dp}, {ke}, (double)({ve}));")
                 else:
                     if self.safe and tt in ("list_double", "list_long", "list_str") and isinstance(node.target, A.Var) and self._aliases.get(node.target.name, node.target.name) not in rename:
                         ln = getattr(node, "line", 0)
-                        slot = f"{te}[niat_bounds_check((long)({ie}), {te}_len, {ln})]"
+                        anm = self._aliases.get(node.target.name, node.target.name)
+                        slot = f"{te}[niat_bounds_check((long)({ie}), {self._list_len(anm)}, {ln})]"
                     else:
                         slot = f"{te}[(long)({ie})]"
                     if not self.wasm and tt == "list_str" and node.op in ("=", "+="):
@@ -973,17 +1060,18 @@ class CCodeGen:
                 if isinstance(node.target, A.Var):
                     lname = self._aliases.get(node.target.name, node.target.name)
                     lt = scope.get(lname, "list_double")
+                    ldp, llp, lcp = self._list_data_ptr(lname), self._list_len_ptr(lname), self._list_cap_ptr(lname)
                     if lt == "list_str":
                         ve = self._emit_to_str(node.value, scope, promoted, rename)
-                        out.append(f"{indent}niat_str_list_push(&{lname}, &{lname}_len, &{lname}_cap, {ve});")
+                        out.append(f"{indent}niat_str_list_push({ldp}, {llp}, {lcp}, {ve});")
                     elif lt == "list_long":
                         ve = self._emit_expr(node.value, scope, promoted, rename)
-                        out.append(f"{indent}niat_long_list_push(&{lname}, &{lname}_len, &{lname}_cap, (long)({ve}));")
+                        out.append(f"{indent}niat_long_list_push({ldp}, {llp}, {lcp}, (long)({ve}));")
                     else:
                         ve = self._emit_expr(node.value, scope, promoted, rename)
                         if self._expr_type(node.value, scope, rename) == "str":
                             ve = f"niat_str_to_double({ve})"
-                        out.append(f"{indent}niat_list_push(&{lname}, &{lname}_len, &{lname}_cap, (double)({ve}));")
+                        out.append(f"{indent}niat_list_push({ldp}, {llp}, {lcp}, (double)({ve}));")
 
             elif isinstance(node, A.Print):
                 if not node.args:
@@ -1122,13 +1210,13 @@ class CCodeGen:
 
             elif isinstance(node, A.ForEach):
                 if isinstance(node.iterable, A.Var):
-                    lname = node.iterable.name
+                    lname = self._aliases.get(node.iterable.name, node.iterable.name)
                     lt = scope.get(lname, "list_double")
                     fi = self.next_id("fi")
                     elem_t = "str" if lt == "list_str" else ("long" if lt == "list_long" else "double")
                     elem_c = "char*" if elem_t == "str" else ("long" if elem_t == "long" else "double")
-                    out.append(f"{indent}for (long {fi} = 0; {fi} < {lname}_len; {fi}++) {{")
-                    elem = f"{lname}[{fi}]"
+                    out.append(f"{indent}for (long {fi} = 0; {fi} < {self._list_len(lname)}; {fi}++) {{")
+                    elem = f"{self._list_data(lname)}[{fi}]"
                     if not self.wasm and elem_t == "str" and _menulis(node.body, lname):
                         elem = f"niat_salin({elem})"
                     out.append(f"{indent}    {elem_c} {node.var} = {elem};")
