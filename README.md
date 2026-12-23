@@ -13,6 +13,12 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ---
 
+## Yang Baru di v1.5.1
+
+- **Keamanan Memori `list_str` & Literal:** Penulisan elemen string di `list_str` kini menyalin teks dan membebaskan elemen lama dengan aman (bebas *use-after-free*/*double-free*), serta literal `list`/`dict` dibangun di variabel sementara sebelum membebaskan buffer lama.
+- **Deep Copy & Parameter `list`/`dict` Native C:** Penugasan `b = a` kini selalu *deep copy* termasuk untuk sumber parameter dan variabel yang di-`kembali`-kan. Parameter `dict` dikirim lewat `NiatDict*` dan parameter `list` membawa `(data, len, cap)` di native C (ABI ekspor `--wasm` tetap pointer mentah).
+- **Perbaikan `--safe`, Interpreter & CI:** Argumen `hutang`/`borrow`/`oper` di `--safe` kini dibuka ke target aslinya, literal list langsung ditolak dengan `E0013`, nama variabel `release` kembali valid di `niat.py`, dan GitHub CI kini memverifikasi suite audit dengan **ASan+UBSan**.
+
 ## Yang Baru di v1.5.0
 - **Mode Aman (`--safe`):** *Bounds checking* opt-in untuk akses dan penulisan list lokal/global pada target native C (`--build --safe`) dan freestanding WASM (`--wasm --safe`), plus dukungan `niat_list_push` / `niat_long_list_push` di `WASM_RUNTIME_C` dan auto-inferensi parameter array WASM.
 - **Konstanta Numerik Top-Level & Literal Hex:** Assignment angka tunggal di luar `tugas` (termasuk hex `0x...` dan angka negatif) di-emit sebagai `static const` sehingga langsung terbaca oleh semua fungsi di mode `--wasm` maupun `--build` (aman terhadap *shadowing* parameter/lokal).
