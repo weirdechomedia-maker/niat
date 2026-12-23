@@ -217,6 +217,124 @@ tampil -m["x"]
     print("PASS v152_dict_numeric_arithmetic")
 
 
+
+def test_b1_pisah_and_dict_alias_hermes():
+    code = """
+tugas ganti_pisah(arr)
+    arr = pisah("x,y,z", ",")
+    kembali panjang(arr)
+selesai
+tugas alias_dict(a, b)
+    a = {"x": 1}
+    kembali a["x"] + b["x"]
+selesai
+p = ["a", "b"]
+tampil ganti_pisah(p)
+tampil p[0]
+tampil panjang(p)
+m = {"x": 9}
+tampil alias_dict(m, m)
+tampil m["x"]
+"""
+    for safe in (False, True):
+        py_out, c_out = _run_py_c(code, safe=safe)
+        py_lines = py_out.splitlines()
+        c_lines = c_out.splitlines()
+        assert py_lines == ["3", "a", "2", "10", "9"], f"PY unexpected: {py_lines}"
+        assert c_lines[:3] == py_lines[:3], f"C(safe={safe}) pisah mismatch: {c_lines[:3]}"
+        assert [float(x) for x in c_lines[3:]] == [10.0, 9.0], f"C(safe={safe}) dict alias mismatch: {c_lines[3:]}"
+    print("PASS v152_pisah_and_dict_alias_hermes")
+
+
+def test_b2_oper_list_wasm():
+    import shutil
+    code = """
+tugas f(a)
+    b = oper a
+    b[0] = 5
+    kembali b[0]
+selesai
+"""
+    has_node = shutil.which("node") is not None
+    with tempfile.TemporaryDirectory() as td:
+        nt = Path(td) / "woper.nt"
+        nt.write_text(code, encoding="utf-8")
+        for safe in (False, True):
+            wasm = Path(td) / f"woper_{'safe' if safe else 'fast'}.wasm"
+            cmd = [sys.executable, str(NIAT), "--wasm", str(nt), "-o", str(wasm)]
+            if safe:
+                cmd.append("--safe")
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            assert r.returncode == 0, f"WASM oper(safe={safe}) build fail: {r.stderr}"
+            if has_node:
+                js = f"""
+const fs = require('fs');
+(async () => {{
+  const {{ instance }} = await WebAssembly.instantiate(fs.readFileSync({str(wasm)!r}));
+  const e = instance.exports;
+  const ptr = e.alloc_f64(2);
+  const view = new Float64Array(e.memory.buffer, ptr, 2);
+  view.set([1, 2]);
+  console.log(e.f(ptr), view[0]);
+}})();
+"""
+                rn = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+                assert rn.returncode == 0, f"Node oper(safe={safe}) fail: {rn.stderr}"
+                assert rn.stdout.strip() == "5 5", f"Node oper(safe={safe}) unexpected: {rn.stdout!r}"
+    print(f"PASS v152_oper_list_wasm (node={'ON' if has_node else 'BUILD_ONLY'})")
+
+
+def test_b4_dict_add_num_vs_str():
+    code = """
+m = {"x": 9, "s": "a"}
+tampil m["x"] + 1
+tampil 1 + m["x"]
+tampil m["s"] + "a"
+"""
+    for safe in (False, True):
+        py_out, c_out = _run_py_c(code, safe=safe)
+        py_lines = py_out.splitlines()
+        c_lines = c_out.splitlines()
+        assert [float(x) for x in py_lines[:2]] == [10.0, 10.0], f"PY num add unexpected: {py_lines}"
+        assert [float(x) for x in c_lines[:2]] == [10.0, 10.0], f"C(safe={safe}) num add mismatch: {c_lines}"
+        assert py_lines[2] == "aa" and c_lines[2] == "aa", f"Str concat mismatch: PY={py_lines[2]!r} C={c_lines[2]!r}"
+    print("PASS v152_dict_add_num_vs_str")
+
+
+def test_b5_forwarding_3hop_and_len_helper():
+    code = """
+tugas g(a)
+    kembali a[0]
+selesai
+tugas f(a)
+    kembali g(a)
+selesai
+tugas h(a)
+    kembali f(a)
+selesai
+tugas len_helper(a)
+    kembali panjang(a)
+selesai
+tugas len_fwd(a)
+    kembali len_helper(a)
+selesai
+"""
+    with tempfile.TemporaryDirectory() as td:
+        nt = Path(td) / "fwd3.nt"
+        exe = Path(td) / "fwd3"
+        nt.write_text(code, encoding="utf-8")
+        r1 = subprocess.run([sys.executable, str(NIAT), "--build", str(nt), "-o", str(exe)], capture_output=True, text=True)
+        assert r1.returncode == 0, f"C fwd3 fail: {r1.stderr}"
+        for safe in (False, True):
+            wasm = Path(td) / f"fwd3_{'safe' if safe else 'fast'}.wasm"
+            cmd = [sys.executable, str(NIAT), "--wasm", str(nt), "-o", str(wasm)]
+            if safe:
+                cmd.append("--safe")
+            r2 = subprocess.run(cmd, capture_output=True, text=True)
+            assert r2.returncode == 0, f"WASM fwd3(safe={safe}) fail: {r2.stderr}"
+    print("PASS v152_forwarding_3hop_and_len_helper")
+
+
 if __name__ == "__main__":
     test_b1_param_list_reassign_var_and_lit()
     test_b1_param_dict_reassign_var_and_lit()
@@ -224,4 +342,8 @@ if __name__ == "__main__":
     test_b5_param_forwarding_inference()
     test_b3_wasm_non_safe_panjang_list_param()
     test_b4_dict_numeric_arithmetic()
-    print(f"ALL v1.5.2 TESTS PASSED (6/6, ASan={'ON' if HAS_ASAN else 'SKIP'})")
+    test_b1_pisah_and_dict_alias_hermes()
+    test_b2_oper_list_wasm()
+    test_b4_dict_add_num_vs_str()
+    test_b5_forwarding_3hop_and_len_helper()
+    print(f"ALL v1.5.2 TESTS PASSED (10/10, ASan={'ON' if HAS_ASAN else 'SKIP'})")

@@ -944,6 +944,111 @@ def _check_hutang(main_stmts: List[object], func_nodes: List[A.FuncDef]) -> Tupl
     return global_pure, func_pure
 
 
+def _infer_param_list_via_aliases(body: List[object], params: Set[str], list_params: Set[str]):
+    def walk(stmts: List[object], origins: Dict[str, str]):
+        cur = dict(origins)
+
+        def check_expr(e):
+            if e is None:
+                return
+            if isinstance(e, A.Index):
+                if isinstance(e.target, A.Var) and not isinstance(e.index, A.StringLit):
+                    if e.target.name in cur:
+                        list_params.add(cur[e.target.name])
+                check_expr(e.target)
+                check_expr(e.index)
+            elif isinstance(e, A.SumList):
+                if isinstance(e.target, A.Var) and e.target.name in cur:
+                    list_params.add(cur[e.target.name])
+                check_expr(e.target)
+            elif isinstance(e, A.BinOp):
+                check_expr(e.left)
+                check_expr(e.right)
+            elif isinstance(e, A.UnaryOp):
+                check_expr(e.operand)
+            elif isinstance(e, A.Call):
+                if e.name in LEN_BUILTINS and len(e.args) == 1 and isinstance(e.args[0], A.Var):
+                    if e.args[0].name in cur:
+                        list_params.add(cur[e.args[0].name])
+                for a in e.args:
+                    check_expr(a)
+            elif isinstance(e, A.ListLit):
+                for it in e.items:
+                    check_expr(it)
+            elif isinstance(e, A.DictLit):
+                for k, v in e.pairs:
+                    check_expr(k)
+                    check_expr(v)
+
+        for node in stmts:
+            if isinstance(node, A.Assign):
+                check_expr(node.value)
+                if node.op == "=":
+                    val = node.value
+                    src = None
+                    if isinstance(val, (A.Move, A.Borrow)):
+                        src = val.target
+                    elif isinstance(val, A.Var):
+                        src = val.name
+                    if src is not None:
+                        if src in params:
+                            cur[node.name] = src
+                        elif src in cur:
+                            cur[node.name] = cur[src]
+                        else:
+                            cur.pop(node.name, None)
+                    else:
+                        cur.pop(node.name, None)
+            elif isinstance(node, A.IndexAssign):
+                if isinstance(node.target, A.Var) and not isinstance(node.index, A.StringLit):
+                    if node.target.name in cur:
+                        list_params.add(cur[node.target.name])
+                check_expr(node.target)
+                check_expr(node.index)
+                check_expr(node.value)
+            elif isinstance(node, A.Append):
+                if isinstance(node.target, A.Var) and node.target.name in cur:
+                    list_params.add(cur[node.target.name])
+                check_expr(node.value)
+                check_expr(node.target)
+            elif isinstance(node, A.Return) and node.value is not None:
+                check_expr(node.value)
+            elif isinstance(node, A.Print):
+                for a in node.args:
+                    check_expr(a)
+            elif isinstance(node, A.Save):
+                check_expr(node.path)
+                check_expr(node.value)
+            elif isinstance(node, A.Exec):
+                check_expr(node.cmd)
+            elif isinstance(node, A.ExprStmt):
+                check_expr(node.expr)
+            elif isinstance(node, A.If):
+                check_expr(node.cond)
+                walk(node.body, cur)
+                for ec, eb in node.elifs:
+                    check_expr(ec)
+                    walk(eb, cur)
+                if node.else_body:
+                    walk(node.else_body, cur)
+            elif isinstance(node, A.While):
+                check_expr(node.cond)
+                walk(node.body, cur)
+            elif isinstance(node, A.Repeat):
+                check_expr(node.count)
+                walk(node.body, cur)
+            elif isinstance(node, A.ForEach):
+                if isinstance(node.iterable, A.Var) and node.iterable.name in cur:
+                    list_params.add(cur[node.iterable.name])
+                check_expr(node.iterable)
+                walk(node.body, {k: v for k, v in cur.items() if k != node.var})
+            elif isinstance(node, A.TryCatch):
+                walk(node.try_body, cur)
+                walk(node.catch_body, cur)
+
+    walk(body, {})
+
+
 def analyze(program: A.Program) -> TypeInfo:
     _check_arity(program)
     info = TypeInfo()
@@ -968,6 +1073,7 @@ def analyze(program: A.Program) -> TypeInfo:
                 sig.param_types[p] = "str"
             list_ps: Set[str] = set()
             _infer_param_list_usage(stmt.body, set(stmt.params), list_ps)
+            _infer_param_list_via_aliases(stmt.body, set(stmt.params), list_ps)
             inferred_list_params[stmt.name] = list_ps
             _collect_summed_lists(stmt.body, sig.summed_lists)
             info.funcs[stmt.name] = sig
@@ -1300,6 +1406,36 @@ def analyze(program: A.Program) -> TypeInfo:
                 else:
                     sig.param_types[p] = "double"
             sig.local_types[p] = sig.param_types[p]
+        _prop_changed = True
+        while _prop_changed:
+            _prop_changed = False
+            _stk = list(fn.body)
+            while _stk:
+                _nd = _stk.pop()
+                if _nd is None:
+                    continue
+                if isinstance(_nd, A.Assign) and _nd.op == "=":
+                    _vt = _infer_expr_type(_nd.value, sig.local_types, info.funcs)
+                    if _vt in LIST_TYPES and sig.local_types.get(_nd.name, "unknown") in ("unknown", "list_empty"):
+                        sig.local_types[_nd.name] = _vt
+                        _prop_changed = True
+                elif isinstance(_nd, A.Return) and _nd.value is not None:
+                    _rt = _infer_expr_type(_nd.value, sig.local_types, info.funcs)
+                    if _rt != "unknown":
+                        _nr = join_scalar(sig.ret_type, _rt)
+                        if _nr != sig.ret_type:
+                            sig.ret_type = _nr
+                            _prop_changed = True
+                elif isinstance(_nd, A.If):
+                    _stk.extend(_nd.body)
+                    for _, _eb in _nd.elifs:
+                        _stk.extend(_eb)
+                    _stk.extend(_nd.else_body)
+                elif isinstance(_nd, (A.While, A.Repeat, A.ForEach)):
+                    _stk.extend(_nd.body)
+                elif isinstance(_nd, A.TryCatch):
+                    _stk.extend(_nd.try_body)
+                    _stk.extend(_nd.catch_body)
         for k, v in list(sig.local_types.items()):
             if v == "unknown":
                 sig.local_types[k] = "long"
