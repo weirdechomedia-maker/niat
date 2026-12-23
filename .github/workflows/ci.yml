@@ -47,7 +47,16 @@ jobs:
       - name: Run hutang (ownership & borrow checker) test suite
         run: python3 tests/test_hutang.py
 
-      - name: Run full pytest suite
+      - name: Verify ASan+UBSan toolchain on CI
+        run: |
+          echo 'int main(void){return 0;}' | gcc -x c - -fsanitize=address,undefined -o /tmp/asan_chk
+          ASAN_OPTIONS=detect_leaks=0 /tmp/asan_chk
+          rm -f /tmp/asan_chk
+
+      - name: Run batch 2 audit test suite (with ASan+UBSan)
+        run: python3 tests/test_batch2.py
+
+      - name: Run full pytest suite (including Batch 1 & 2 ASan+UBSan)
         run: |
           python3 -m pip install pytest
-          python3 -m pytest -q tests
+          python3 -m pytest -q -rs tests

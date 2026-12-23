@@ -189,6 +189,7 @@ Error kompilasi memakai format ala Rust (kode error, path file, baris:kolom, pen
 | `E0007` | Siklus hidup (`lunas`) | Memakai atau menghutang ulang setelah `lunas`, memanggil `lunas` pada variabel bukan pinjaman aktif, atau mengembalikan (`kembali`) pinjaman dari fungsi. |
 | `E0008` | Aritas builtin | Jumlah argumen saat memanggil fungsi bawaan (seperti `clamp`, `lerp`, `smoothstep`, `pow`, `sin`, `acak`) tidak sesuai definisinya. |
 | `E0009` | Nama builtin | Mendefinisikan fungsi `tugas` dengan nama yang sama dengan fungsi bawaan (builtin). |
+| `E0013` | Argumen list/dict | Mengirim literal list/dict langsung sebagai argumen fungsi (simpan dulu ke variabel agar panjang & kapasitasnya dapat diteruskan). |
 
 ### Sintaks Hutang Lite (`oper`, `hutang`, `hutang ubah`, `lunas`)
 
@@ -237,7 +238,9 @@ tampil cadangan[0]
 - Penugasan biasa pada `list`/`dict` (`salinan = data`) melakukan *deep copy* otomatis (*value semantics* dengan paritas Python/C/WASM), bukan alias; gunakan `oper`/`move` atau `hutang`/`borrow` bila menginginkan *zero-copy*.
 - Belum mendukung pinjaman per elemen (`hutang a[0]`) maupun *re-borrow* berantai (`r2 = hutang r1` ditolak `E0006`).
 - `lunas` yang hanya dipanggil di salah satu cabang `jika` dapat menyisakan status pinjaman aktif di luar cabang.
-- *Auto-free* (RAII) sudah aktif untuk `list`/`dict` lokal di fungsi dan `main` (termasuk pembebasan buffer lama pada `oper`/`move` dan *reassignment*); pointer manual (`alloc_f64`/`alloc_long`) dan parameter fungsi tetap dikelola pemanggil.
+- *Auto-free* (RAII) aktif untuk `list`/`dict` lokal di fungsi dan `main` (termasuk pembebasan buffer lama pada `oper`/`move` dan *reassignment*). Pointer manual (`alloc_f64`/`alloc_long`), nilai yang di-`kembali`-kan, dan parameter fungsi dikelola pemanggil. Pada native C, parameter `list`/`dict` diteruskan lewat pointer (`len`/`cap` ikut terbawa), sedangkan ekspor WASM mempertahankan ABI pointer mentah untuk interop JS.
+- Salinan string sementara yang diekstrak dari `list`/`dict` atau diteruskan sebagai argumen fungsi dialokasikan ulang untuk mencegah *use-after-free* dan belum dibebaskan otomatis di dalam loop panjang.
+- Pada mode `--safe`, native C memeriksa panjang aktual list, sedangkan fungsi ekspor WASM yang dipanggil dari JS memeriksa kapasitas blok alokator Niat (`alloc_f64`/`alloc_long`).
 - Pemeriksaan statis `E0003`–`E0007` hanya aktif pada compiler AST (`--build` / `--wasm`), bukan pada mode interpreter Python (`python3 niat.py file.nt`) atau `--legacy`.
 - Karena itu, Hutang Lite bukan pengganti penuh *borrow checker* Rust: fitur ini menangkap kesalahan umum, bukan semua kesalahan.
 
