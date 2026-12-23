@@ -349,10 +349,12 @@ class CCodeGen:
                     for nm in sorted(sig.local_types.keys())
                     if nm not in excl and nm not in unsafe_raii and sig.local_types[nm] in _RAII_HEAP_TYPES
                 ]
-                # Backing lokal _loc_{p} untuk parameter list/dict yang di-assign ulang di native C
+                # Backing lokal _loc_{p} (native C) dan _wloc_{p} (WASM) untuk parameter yang di-assign ulang
                 rebound_ptr_params: Set[str] = set()
                 returned_params: Set[str] = set()
-                if self._cur_list_ptr_params or self._cur_dict_ptr_params:
+                wasm_rebound_params: Set[str] = set()
+                wasm_returned_params: Set[str] = set()
+                if self._cur_list_ptr_params or self._cur_dict_ptr_params or self.wasm:
                     import dataclasses as _dc
                     _st = list(stmt.body)
                     while _st:
@@ -367,9 +369,15 @@ class CCodeGen:
                         if isinstance(_n, A.Assign) and _n.op == "=":
                             if _n.name in self._cur_list_ptr_params or _n.name in self._cur_dict_ptr_params:
                                 rebound_ptr_params.add(_n.name)
-                        elif isinstance(_n, A.Return) and isinstance(_n.value, A.Var):
-                            if _n.value.name in self._cur_list_ptr_params or _n.value.name in self._cur_dict_ptr_params:
-                                returned_params.add(_n.value.name)
+                            if self.wasm and _n.name in self._cur_params and sig.param_types.get(_n.name) in ("list_double", "list_long"):
+                                wasm_rebound_params.add(_n.name)
+                        elif isinstance(_n, A.Return):
+                            _rv = _n.value.value if hasattr(A, "Move") and isinstance(_n.value, A.Move) else _n.value
+                            if isinstance(_rv, A.Var):
+                                if _rv.name in self._cur_list_ptr_params or _rv.name in self._cur_dict_ptr_params:
+                                    returned_params.add(_rv.name)
+                                if self.wasm and _rv.name in self._cur_params and sig.param_types.get(_rv.name) in ("list_double", "list_long"):
+                                    wasm_returned_params.add(_rv.name)
                         if _dc.is_dataclass(_n) and not isinstance(_n, type):
                             for _f in _dc.fields(_n):
                                 _st.append(getattr(_n, _f.name))
@@ -381,6 +389,16 @@ class CCodeGen:
                         body_lines.append(f"    NiatDict _loc_{_rp} = {{0}};")
                     if _rp not in returned_params:
                         self._cur_raii_vars.append((f"_loc_{_rp}", _rpt))
+                self._cur_wasm_rebound_params = wasm_rebound_params
+                for _wp in sorted(wasm_rebound_params):
+                    _wpt = sig.param_types[_wp]
+                    _wesz = "sizeof(long)" if _wpt == "list_long" else "sizeof(double)"
+                    body_lines.append(f"    {c_type_for(_wpt)} _wloc_{_wp} = NULL; long _wloc_{_wp}_len = 0; long _wloc_{_wp}_cap = 0;")
+                    body_lines.append(f"    long {_wp}_cap = 0;")
+                    if not self.safe:
+                        body_lines.append(f"    long {_wp}_len = niat_wasm_ptr_len((const void*){_wp}, (unsigned int){_wesz});")
+                    if _wp not in wasm_returned_params:
+                        self._cur_raii_vars.append((f"_wloc_{_wp}", _wpt))
                 self._cur_raii_set = {nm for nm, _ in self._cur_raii_vars}
                 self._emit_block(
                     stmt.body,
@@ -853,7 +871,7 @@ class CCodeGen:
                     anm = self._aliases.get(a[0].name, a[0].name)
                     at = scope.get(anm)
                     if at in ("list_long", "list_double", "list_str", "list_empty"):
-                        if self.wasm and ((not self.safe and anm in self._cur_params) or (anm in self._cur_no_copy and anm not in self._cur_params)):
+                        if self.wasm and anm not in getattr(self, "_cur_wasm_rebound_params", set()) and ((not self.safe and anm in self._cur_params) or (anm in self._cur_no_copy and anm not in self._cur_params)):
                             esz = "sizeof(long)" if at == "list_long" else ("sizeof(char*)" if at == "list_str" else "sizeof(double)")
                             return f"niat_wasm_ptr_len((const void*){anm}, (unsigned int){esz})"
                         return self._list_len(anm)
@@ -1066,6 +1084,11 @@ class CCodeGen:
                             out.append(self._emit_free_var(f"_loc_{name}", t, indent + "    "))
                         out.append(f"{indent}    _loc_{name} = _nl; _loc_{name}_len = _nl_len; _loc_{name}_cap = _nl_cap;")
                         out.append(f"{indent}    {name} = &_loc_{name}; {name}_len = &_loc_{name}_len; {name}_cap = &_loc_{name}_cap; }}")
+                    elif self.wasm and name in getattr(self, "_cur_wasm_rebound_params", set()):
+                        if f"_wloc_{name}" in self._cur_raii_set:
+                            out.append(self._emit_free_var(f"_wloc_{name}", t, indent + "    "))
+                        out.append(f"{indent}    _wloc_{name} = _nl; _wloc_{name}_len = _nl_len; _wloc_{name}_cap = _nl_cap;")
+                        out.append(f"{indent}    {name} = _wloc_{name}; {name}_len = _wloc_{name}_len; {name}_cap = _wloc_{name}_cap; }}")
                     else:
                         if name in self._cur_raii_set and t in ("list_double", "list_long", "list_str"):
                             out.append(self._emit_free_var(name, t, indent + "    "))
@@ -1129,6 +1152,11 @@ class CCodeGen:
                                     out.append(self._emit_free_var(f"_loc_{name}", t, indent + "    "))
                                 out.append(f"{indent}    _loc_{name} = _nc; _loc_{name}_len = _nc_len; _loc_{name}_cap = _nc_cap;")
                                 out.append(f"{indent}    {name} = &_loc_{name}; {name}_len = &_loc_{name}_len; {name}_cap = &_loc_{name}_cap; }}")
+                            elif self.wasm and name in getattr(self, "_cur_wasm_rebound_params", set()):
+                                if f"_wloc_{name}" in self._cur_raii_set:
+                                    out.append(self._emit_free_var(f"_wloc_{name}", t, indent + "    "))
+                                out.append(f"{indent}    _wloc_{name} = _nc; _wloc_{name}_len = _nc_len; _wloc_{name}_cap = _nc_cap;")
+                                out.append(f"{indent}    {name} = _wloc_{name}; {name}_len = _wloc_{name}_len; {name}_cap = _wloc_{name}_cap; }}")
                             else:
                                 if name in self._cur_raii_set:
                                     out.append(self._emit_free_var(name, t, indent + "    "))
