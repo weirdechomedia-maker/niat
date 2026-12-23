@@ -1,4 +1,4 @@
-# Niat Language (.nt) v1.5.0
+# Niat Language (.nt) v1.5.3
 
 [![Niat CI](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml/badge.svg)](https://github.com/weirdechomedia-maker/niat/actions/workflows/ci.yml)
 
@@ -95,7 +95,7 @@ Pengujian `examples/bench.nt` (hasil akhir `125000012500000.0`):
 - **Engine AST (Default):** `niat_ast/`
 - **Skrip Instalasi:** `install.sh` (`./install.sh`)
 - **CLI Global:** `/usr/local/bin/niat`
-- **Test Suite (CI 6 suite / 52 test):** `test_parity.py`, `test_wasm.py`, `test_diagnostics.py`, `test_runtime.py`, `test_safety.py`, `test_hutang.py` (di `tests/`)
+- **Test Suite (CI 7 suite / 112+ test):** `test_parity.py`, `test_wasm.py`, `test_diagnostics.py`, `test_runtime.py`, `test_safety.py`, `test_hutang.py`, `test_v152.py` (di `tests/`)
 - **Contoh Program:** `examples/`
 - **Ekstensi VS Code:** `vscode-niat/`
 
@@ -125,13 +125,14 @@ python3 niat.py --wasm program.nt -o program.wasm --safe
 python3 niat.py --wasm program.nt --html                  # generate program.wasm + host program.html
 python3 niat.py --wasm program.nt --serve 8080            # compile + jalankan dev server WASM lokal
 
-# 5. Jalankan seluruh suite pengujian (52 test)
+# 5. Jalankan seluruh suite pengujian (112+ test)
 python3 tests/test_parity.py
 python3 tests/test_wasm.py
 python3 tests/test_diagnostics.py
 python3 tests/test_runtime.py
 python3 tests/test_safety.py
 python3 tests/test_hutang.py
+python3 tests/test_v152.py
 ```
 
 *(Jika sudah memasang CLI global lewat `./install.sh`, perintah singkat `niat version`, `niat run`, dan `niat build` juga tersedia.)*
@@ -205,6 +206,7 @@ Error kompilasi memakai format ala Rust (kode error, path file, baris:kolom, pen
 | `E0007` | Siklus hidup (`lunas`) | Memakai atau menghutang ulang setelah `lunas`, memanggil `lunas` pada variabel bukan pinjaman aktif, atau mengembalikan (`kembali`) pinjaman dari fungsi. |
 | `E0008` | Aritas builtin | Jumlah argumen saat memanggil fungsi bawaan (seperti `clamp`, `lerp`, `smoothstep`, `pow`, `sin`, `acak`) tidak sesuai definisinya. |
 | `E0009` | Nama builtin | Mendefinisikan fungsi `tugas` dengan nama yang sama dengan fungsi bawaan (builtin). |
+| `E0011` | Batasan target WASM | Pemakaian stdlib teks/konversi (`cari`, `angka`, `pisah`, `gabung`) pada mode `--wasm`. |
 | `E0013` | Argumen list/dict | Mengirim literal list/dict langsung sebagai argumen fungsi (simpan dulu ke variabel agar panjang & kapasitasnya dapat diteruskan). |
 
 ### Sintaks Hutang Lite (`oper`, `hutang`, `hutang ubah`, `lunas`)
