@@ -312,8 +312,8 @@ def jalankan_niat(kode, cli_args=None):
                 raise NiatBreak()
             elif baris == "lanjut":
                 raise NiatContinue()
-            elif baris.startswith("lunas ") or baris.startswith("release "):
-                _ln = baris.split(None, 1)[1].strip()
+            elif re.match(r'^(?:lunas|release)\s+([A-Za-z_]\w*)$', baris):
+                _ln = baris.split()[1]
                 borrow_aliases.pop(_ln, None)
                 env.pop(_ln, None)
                 idx += 1
