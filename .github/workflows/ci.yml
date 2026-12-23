@@ -56,6 +56,9 @@ jobs:
       - name: Run batch 2 audit test suite (with ASan+UBSan)
         run: python3 tests/test_batch2.py
 
+      - name: Run v1.5.2 regression test suite
+        run: python3 tests/test_v152.py
+
       - name: Run full pytest suite (including Batch 1 & 2 ASan+UBSan)
         run: |
           python3 -m pip install pytest
