@@ -13,6 +13,16 @@ Sejak **v1.3.0**, engine **2-pass AST (`niat_ast`)** menjadi *default* untuk `--
 
 ---
 
+## Yang Baru di v1.5.3
+- **WASM Parameter Reassignment (`_wloc_{p}`):** Mendukung reassignment literal (`a = [7, 8]`) dan *deep copy* (`a = b`) pada parameter list (`list_double` / `list_long`) di mode `--wasm` (normal maupun `--safe`) tanpa error `a_len`/`a_cap` undeclared.
+- **Panjang Logis Akurat di WASM:** `panjang(a)` pada parameter WASM yang di-rebind membaca `a_len` logis (bukan kapasitas blok alokator).
+- **Stabilitas Memori:** Terverifikasi dengan 2.500× iterasi di mode normal & `--safe` (`memory.buffer.byteLength` stabil di `131072` bytes).
+
+## Yang Baru di v1.5.2
+- **Native C:** Reassignment parameter `list`/`dict` (backing lokal `_loc_{p}` + RAII, aman untuk variabel, literal, `pisah()`, dan alias `f(p, p)`/`f(m, m)`), `oper` pada parameter, aritmetika numerik `dict`, dan forwarding list.
+- **WASM:** `panjang(a)` pada parameter list (normal & `--safe`), `oper` pada parameter list, dan propagasi inferensi forwarding list (termasuk 3-hop & helper `panjang`).
+- **CI:** Suite regresi `tests/test_v152.py` (10/10 PASS, bersih ASan+UBSan).
+
 ## Yang Baru di v1.5.1
 
 - **Keamanan Memori `list_str` & Literal:** Penulisan elemen string di `list_str` kini menyalin teks dan membebaskan elemen lama dengan aman (bebas *use-after-free*/*double-free*), serta literal `list`/`dict` dibangun di variabel sementara sebelum membebaskan buffer lama.
